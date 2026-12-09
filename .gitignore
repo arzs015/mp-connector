@@ -30,3 +30,5 @@ venv/
 .crewai/
 Ingat.txt
 __pycache__/
+
+.vscode/
