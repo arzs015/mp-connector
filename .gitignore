@@ -1,0 +1,32 @@
+# Virtual environment
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Konfigurasi lokal (berisi rahasia di masa depan)
+.env
+
+# File OS
+.DS_Store
+Thumbs.db
+
+# Catatan pribadi
+note.txt
+
+logs/
+
+data/action_log.csv
+data/pending_execution.json
+data/sample_marketplace_backup.csv
+.crewai/
+Ingat.txt
+venv/
+.env
+
+.env
+venv/
+.crewai/
+Ingat.txt
+__pycache__/
