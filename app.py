@@ -8,6 +8,13 @@ import os
 import shutil
 import pandas as pd
 import streamlit as st
+import os
+
+# MENGHUBUNGKAN STREAMLIT SECRETS KE OS.ENVIRON
+for key, value in st.secrets.items():
+    os.environ[key] = str(value)
+
+# ... sisa kode Anda di bawahnya ...
 
 from crew_runner import (
     run_diagnosis,

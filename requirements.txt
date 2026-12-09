@@ -1,7 +1,9 @@
 streamlit
 crewai
+crewai[google-genai]
+langchain-claude-cli
 pandas
 python-dotenv
 litellm
 requests
-duckduckgo-search
+ddgs
