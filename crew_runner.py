@@ -9,15 +9,24 @@ from dotenv import load_dotenv
 
 from mp_connector import _build_llm_and_tools
 from tools.db_actions import baca_data_toko, hitung_metrik_sku, baca_riwayat_sku, jalankan_tindakan
+from tools.tiktok_api import get_tiktok_products
 
 load_dotenv()
 
 def _make_analis(llm, max_iter: int) -> Agent:
     return Agent(
         role="Analis Data Toko Online",
-        goal="Membaca data marketplace, menghitung metrik, dan mengidentifikasi SKU bermasalah.",
+        goal="Membaca data marketplace (Shopee/TikTok), menghitung metrik, dan mengidentifikasi SKU bermasalah.",
         backstory="Anda analis data e-commerce. HANYA gunakan angka dari tool. JANGAN mengarang.",
-        llm=llm, tools=[baca_data_toko, hitung_metrik_sku], verbose=False, allow_delegation=False, max_iter=max_iter
+        llm=llm, 
+        tools=[
+            baca_data_toko, 
+            hitung_metrik_sku,
+            get_tiktok_products  # <-- TAMBAHKAN INI
+        ], 
+        verbose=False, 
+        allow_delegation=False, 
+        max_iter=max_iter
     )
 
 def _make_pengusul(llm, max_iter: int) -> Agent:
@@ -30,7 +39,11 @@ def _make_pengusul(llm, max_iter: int) -> Agent:
             "2. JANGAN mengarang angka.\n"
             "3. SEBELUM mengusulkan tindakan untuk suatu SKU, WAJIB panggil tool 'Baca Riwayat Tindakan SKU'."
         ),
-        llm=llm, tools=[baca_riwayat_sku], verbose=False, allow_delegation=False, max_iter=max_iter
+        llm=llm,
+        tools=[baca_riwayat_sku],
+        verbose=False,
+        allow_delegation=False,
+        max_iter=max_iter
     )
 
 def _make_eksekutor(llm, max_iter: int) -> Agent:
@@ -38,7 +51,11 @@ def _make_eksekutor(llm, max_iter: int) -> Agent:
         role="Eksekutor Tindakan Toko",
         goal="Menjalankan rencana persis sesuai instruksi JSON.",
         backstory="Anda operator patuh. Jangan menambah/mengurangi item dari rencana.",
-        llm=llm, tools=[baca_data_toko, hitung_metrik_sku, jalankan_tindakan], verbose=False, allow_delegation=False, max_iter=max_iter
+        llm=llm,
+        tools=[baca_data_toko, hitung_metrik_sku, jalankan_tindakan],
+        verbose=False,
+        allow_delegation=False,
+        max_iter=max_iter
     )
 
 def run_diagnosis() -> Tuple[bool, str]:
@@ -51,9 +68,10 @@ def run_diagnosis() -> Tuple[bool, str]:
             agent=analis
         )
         crew = Crew(agents=[analis], tasks=[tugas], process=Process.sequential, verbose=False)
-        time.sleep(3) 
+        time.sleep(3)
         return True, str(crew.kickoff())
-    except Exception as exc: return False, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
 
 def run_usulan(diagnosis_text: str) -> Tuple[bool, str]:
     try:
@@ -71,7 +89,8 @@ def run_usulan(diagnosis_text: str) -> Tuple[bool, str]:
         crew = Crew(agents=[pengusul], tasks=[tugas], process=Process.sequential, verbose=False)
         time.sleep(3)
         return True, str(crew.kickoff())
-    except Exception as exc: return False, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
 
 def run_rencana(usulan_text: str) -> Tuple[bool, str]:
     try:
@@ -92,7 +111,8 @@ def run_rencana(usulan_text: str) -> Tuple[bool, str]:
         crew = Crew(agents=[eksekutor], tasks=[tugas], process=Process.sequential, verbose=False)
         time.sleep(3)
         return True, str(crew.kickoff())
-    except Exception as exc: return False, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
 
 def run_eksekusi(payload_json: str) -> Tuple[bool, str]:
     try:
@@ -112,4 +132,5 @@ def run_eksekusi(payload_json: str) -> Tuple[bool, str]:
         crew = Crew(agents=[eksekutor], tasks=[tugas], process=Process.sequential, verbose=False)
         time.sleep(3)
         return True, str(crew.kickoff())
-    except Exception as exc: return False, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"

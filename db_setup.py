@@ -1,7 +1,8 @@
 """
 db_setup.py
 -----------
-Membuat database SQLite dan mengisi data awal jika belum ada.
+Membuat database SQLite + migrasi kolom baru (aman untuk database lama).
+Data dummy TIDAK lagi diisi otomatis; produk asli diambil lewat sinkronisasi TikTok.
 """
 import sqlite3
 import os
@@ -21,10 +22,23 @@ DATA_AWAL = [
     ("SKU-010", "Jam Tangan Analog", "Fashion", 650000, 280000, 25, 0, 1, 50000, 25, 0.0, 3.8),
 ]
 
+KOLOM_PRODUK = (
+    "sku, nama_produk, kategori, harga_jual, harga_modal, stok, "
+    "terjual_7d, terjual_30d, biaya_iklan_7d, klik_7d, konversi_7d, rating"
+)
+
+
+def _tambah_kolom(cursor, tabel: str, kolom: str, tipe: str):
+    """Tambah kolom jika belum ada (migrasi database lama)."""
+    ada = [r[1] for r in cursor.execute(f"PRAGMA table_info({tabel})")]
+    if kolom not in ada:
+        cursor.execute(f"ALTER TABLE {tabel} ADD COLUMN {kolom} {tipe}")
+
+
 def init_db():
-    """Buat tabel dan isi data awal jika database belum ada."""
+    """Buat tabel + migrasi. Mengembalikan True jika database baru dibuat."""
     is_new = not os.path.exists(DB_PATH)
-    
+
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
@@ -37,6 +51,9 @@ def init_db():
             klik_7d INTEGER, konversi_7d REAL, rating REAL
         )
     """)
+    _tambah_kolom(cursor, "produk", "product_id", "TEXT")
+    _tambah_kolom(cursor, "produk", "sumber", "TEXT")        # NULL = data lama/dummy, 'tiktok' = asli
+    _tambah_kolom(cursor, "produk", "diperbarui", "TEXT")
 
     # 2. Tabel Memori (Riwayat Tindakan)
     cursor.execute("""
@@ -47,18 +64,38 @@ def init_db():
         )
     """)
 
-    # Isi data awal hanya jika database baru dibuat
-    if is_new:
-        cursor.executemany("""
-            INSERT INTO produk VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, DATA_AWAL)
-    
+    # 3. Tabel Toko Terhubung (OAuth)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS toko_terhubung (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            platform TEXT UNIQUE,
+            shop_name TEXT,
+            access_token TEXT,
+            shop_cipher TEXT,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    _tambah_kolom(cursor, "toko_terhubung", "shop_id", "TEXT")
+    _tambah_kolom(cursor, "toko_terhubung", "refresh_token", "TEXT")
+    _tambah_kolom(cursor, "toko_terhubung", "access_expire_at", "INTEGER")
+    _tambah_kolom(cursor, "toko_terhubung", "refresh_expire_at", "INTEGER")
+
     conn.commit()
     conn.close()
     return is_new
 
+
+def isi_data_dummy():
+    """Opsional: isi data demo (hanya untuk uji coba tanpa API)."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.executemany(
+        f"INSERT OR REPLACE INTO produk ({KOLOM_PRODUK}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        DATA_AWAL,
+    )
+    conn.commit()
+    conn.close()
+
+
 if __name__ == "__main__":
-    if init_db():
-        print("Database BARU berhasil dibuat dan diisi data awal.")
-    else:
-        print("Database sudah ada, tidak ada data yang ditimpa.")
+    init_db()
+    print("Database siap (tabel & migrasi OK).")

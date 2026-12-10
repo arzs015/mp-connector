@@ -1,17 +1,10 @@
-"""
-mp_connector.py (Fase 10 - Database)
-"""
 import os
 from typing import Any, Dict, List, Optional, Union
 from dotenv import load_dotenv
 from crewai import Agent, Task, Crew, Process, BaseLLM, LLM
 from langchain_claude_cli import ChatClaudeCli
 
-from hardening import setup_logging
-# HANYA import dari db_actions (tidak ada lagi tulis_rencana_eksekusi)
-from tools.db_actions import (
-    baca_data_toko, hitung_metrik_sku, baca_riwayat_sku, jalankan_tindakan
-)
+from tools.db_actions import baca_data_toko, hitung_metrik_sku, baca_riwayat_sku, jalankan_tindakan
 
 load_dotenv()
 
@@ -45,15 +38,27 @@ def _build_claude_client() -> ChatClaudeCli:
     )
 
 def _all_tools() -> list:
-    # Hanya 4 tool database ini yang dipakai
     return [baca_data_toko, hitung_metrik_sku, baca_riwayat_sku, jalankan_tindakan]
 
 def _build_llm_and_tools():
     provider = os.getenv("LLM_PROVIDER", "gemini").lower()
+    
     if provider == "groq":
-        return LLM(model=os.getenv("GROQ_MODEL", "groq/openai/gpt-oss-20b"), api_key=os.getenv("GROQ_API_KEY"), temperature=0.2, max_tokens=1024, num_retries=10), _all_tools()
+        api_key = os.getenv("GROQ_API_KEY")
+        llm = LLM(
+            model="groq/openai/gpt-oss-20b", # Hardcode Groq
+            api_key=api_key, temperature=0.2, max_tokens=1024, num_retries=10
+        )
+        return llm, _all_tools()
+        
     if provider == "gemini":
-        return LLM(model=os.getenv("GEMINI_MODEL", "gemini/gemini-3.5-flash-lite"), api_key=os.getenv("GEMINI_API_KEY"), temperature=0.2, max_tokens=1024, num_retries=10), _all_tools()
+        api_key = os.getenv("GEMINI_API_KEY")
+        llm = LLM(
+            model="gemini/gemini-3.8-flash", # Hardcode Gemini 3.8
+            api_key=api_key, temperature=0.2, max_tokens=1024, num_retries=10
+        )
+        return llm, _all_tools()
+        
     return ClaudeCliLLM(_build_claude_client()), []
 
 def main():
