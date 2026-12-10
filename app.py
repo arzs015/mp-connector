@@ -6,12 +6,22 @@ import streamlit as st
 import pandas as pd
 import sqlite3
 
+# Muat .env dari folder yang sama dengan app.py (untuk jalan di komputer sendiri)
+from dotenv import load_dotenv
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
 # Jembatan Secrets Streamlit Cloud
 try:
     for key, value in st.secrets.items():
-        os.environ[key] = str(value)
-except Exception:
-    pass
+        if isinstance(value, (str, int, float, bool)):
+            os.environ[key] = str(value).strip()
+        else:  # Secrets ditulis di dalam bagian [nama_bagian]
+            for k2, v2 in dict(value).items():
+                os.environ[k2] = str(v2).strip()
+except Exception as e:
+    # "No secrets found" itu normal saat jalan lokal; selain itu biasanya format TOML salah
+    if "No secrets found" not in str(e):
+        print(f"[Secrets] tidak terbaca: {type(e).__name__}: {e}")
 
 from db_setup import init_db, DB_PATH
 from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
@@ -52,7 +62,11 @@ if not toko_aktif:
 
     st.info("Aplikasi ini membutuhkan akses baca ke data produk dan pesanan Anda. Klik tombol di bawah untuk masuk ke TikTok Shop.")
 
-    service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID_DISINI")
+    # Cek kredensial (hanya menampilkan ada/tidak, TIDAK menampilkan isinya)
+    _cek = {n: bool(os.getenv(n)) for n in ("TIKTOK_APP_KEY", "TIKTOK_APP_SECRET", "TIKTOK_SERVICE_ID")}
+    st.caption("Status kredensial: " + " | ".join(f"{'✅' if ada else '❌'} {n}" for n, ada in _cek.items()))
+
+    service_id = os.getenv("TIKTOK_SERVICE_ID", "7715856976255502101")
     redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"  # PASTIKAN URL INI SESUAI
 
     auth_url = f"https://services.tiktokshop.com/open/authorize?service_id={service_id}&redirect_uri={redirect_uri}"
