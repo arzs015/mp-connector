@@ -5,6 +5,7 @@ import os
 import streamlit as st
 import pandas as pd
 import sqlite3
+import re
 
 # Muat .env dari folder yang sama dengan app.py (untuk jalan di komputer sendiri)
 from dotenv import load_dotenv
@@ -219,19 +220,62 @@ elif st.session_state.stage == "diagnosis":
         else: st.error(f"Gagal: {hasil}")
 
 elif st.session_state.stage == "usulan":
+    elif st.session_state.stage == "usulan":
     st.subheader("Tahap 2 — Usulan (GATE #1)")
-    st.markdown(st.session_state.usulan)
+    
+    # --- FUNGSI UNTUK MEMISAHKAN USULAN BERDASARKAN ANGKA ---
+    def parse_usulan(teks):
+        # Mencari pola "1.", "2.", dll di awal baris
+        pattern = r'(?m)^\s*\d+\.\s+.*'
+        matches = list(re.finditer(pattern, teks))
+        if not matches:
+            return [teks] # Jika gagal di-parse, kembalikan utuh
+        
+        usulan_list = []
+        for i in range(len(matches)):
+            start = matches[i].start()
+            end = matches[i+1].start() if i+1 < len(matches) else len(teks)
+            usulan_list.append(teks[start:end].strip())
+        return usulan_list
 
+    daftar_usulan = parse_usulan(st.session_state.usulan)
+    
+    # Tampilkan setiap usulan dengan Checkbox
+    usulan_terpilih = []
+    for idx, usulan_teks in enumerate(daftar_usulan):
+        # Ambil 1 baris pertama untuk dijadikan judul checkbox (biar ringkas)
+        judul_singkat = usulan_teks.split('\n')[0] 
+        
+        # Tampilkan Checkbox (default tercentang)
+        if st.checkbox(judul_singkat, value=True, key=f"cek_{idx}"):
+            usulan_terpilih.append(usulan_teks)
+        
+        # Tampilkan detail usulan di bawah checkbox
+        st.info(usulan_teks)
+
+    st.divider()
+    st.warning("⚠️ Hanya usulan yang dicentang yang akan diproses ke tahap Rencana Eksekusi.")
+    
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("✅ Setujui & Buat Rencana", type="primary", use_container_width=True):
-            with st.spinner("Menyusun payload JSON..."):
-                ok, hasil = run_rencana(st.session_state.usulan)
-            if ok: st.session_state.payload_rencana = hasil; st.session_state.stage = "rencana"; st.rerun()
-            else: st.error(f"Gagal: {hasil}")
+        if st.button("✅ Setujui yang Dicentang & Buat Rencana", type="primary", use_container_width=True):
+            if not usulan_terpilih:
+                st.error("Pilih minimal satu usulan untuk dilanjutkan.")
+            else:
+                # Gabungkan usulan yang dicentang saja menjadi satu teks
+                teks_terpilih = "\n\n".join(usulan_terpilih)
+                with st.spinner("Menyusun payload JSON..."):
+                    ok, hasil = run_rencana(teks_terpilih)
+                if ok: 
+                    st.session_state.payload_rencana = hasil
+                    st.session_state.stage = "rencana"
+                    st.rerun()
+                else: 
+                    st.error(f"Gagal: {hasil}")
     with col2:
-        if st.button("❌ Tolak Usulan", use_container_width=True):
-            st.session_state.stage = "idle"; st.rerun()
+        if st.button("❌ Tolak Semua Usulan", use_container_width=True):
+            st.session_state.stage = "idle"
+            st.rerun()
 
 elif st.session_state.stage == "rencana":
     st.subheader("Tahap 3 — Rencana (GATE #2)")
