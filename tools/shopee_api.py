@@ -20,7 +20,6 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
     partner_id = os.getenv("SHOPEE_PARTNER_ID")
     partner_key = os.getenv("SHOPEE_PARTNER_KEY")
     
-    # Ambil token dari database
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("SELECT access_token, shop_cipher FROM toko_terhubung WHERE platform = 'shopee'")
@@ -32,40 +31,73 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
     
     access_token, shop_id = row
     
-    path = "/api/v2/product/get_item_list"
-    timestamp, sign = _generate_sign(path, partner_id, partner_key, access_token, shop_id)
-    
-    url = f"https://partner.shopeemobile.com{path}?partner_id={partner_id}&timestamp={timestamp}&access_token={access_token}&shop_id={shop_id}&sign={sign}&offset=0&page_size=50&item_status=NORMAL"
-    
     try:
-        res = requests.get(url, timeout=15)
-        data = res.json()
+        # LANGKAH 1: Ambil Daftar ID Produk
+        path1 = "/api/v2/product/get_item_list"
+        timestamp1, sign1 = _generate_sign(path1, partner_id, partner_key, access_token, shop_id)
+        url1 = f"https://partner.shopeemobile.com{path1}?partner_id={partner_id}&timestamp={timestamp1}&access_token={access_token}&shop_id={shop_id}&sign={sign1}&offset=0&page_size=50&item_status=NORMAL"
         
-        if "response" not in data:
-            return False, f"Gagal dari Shopee: {data.get('error', 'Error')} - {data.get('message', '')}"
+        res1 = requests.get(url1, timeout=15)
+        data1 = res1.json()
+        
+        if "response" not in data1:
+            conn.close()
+            return False, f"Gagal dari Shopee: {data1.get('error', 'Error')} - {data1.get('message', '')}"
             
-        items = data["response"].get("item", [])
+        items = data1["response"].get("item", [])
         if not items:
+            conn.close()
             return False, "Tidak ada produk yang ditemukan di Shopee."
             
-        # PENTING: Hapus data lama (TikTok/Dummy) sebelum memasukkan data Shopee
+        item_ids = [str(item["item_id"]) for item in items]
+        item_ids_str = ",".join(item_ids)
+
+        # LANGKAH 2: Ambil Detail Produk (Nama, Harga, Stok) berdasarkan ID
+        path2 = "/api/v2/product/get_item_base_info"
+        timestamp2, sign2 = _generate_sign(path2, partner_id, partner_key, access_token, shop_id)
+        url2 = f"https://partner.shopeemobile.com{path2}?partner_id={partner_id}&timestamp={timestamp2}&access_token={access_token}&shop_id={shop_id}&sign={sign2}&item_id_list={item_ids_str}"
+
+        res2 = requests.get(url2, timeout=15)
+        data2 = res2.json()
+
+        if "response" not in data2:
+             conn.close()
+             return False, f"Gagal mengambil detail produk: {data2.get('error', 'Error')}"
+
+        items_detail = data2["response"].get("item_list", [])
+
+        # Hapus data lama (TikTok/Dummy) sebelum memasukkan data Shopee
         cursor.execute("DELETE FROM produk")
         conn.commit()
         
         count = 0
-        for item in items:
-            item_id = str(item["item_id"])
+        for item in items_detail:
+            item_id = str(item.get("item_id", ""))
+            nama = item.get("item_name", f"Produk Shopee {item_id}")
+            
+            # Ekstrak Harga (Shopee menyimpannya dalam format desimal, misal 15000000 = Rp 150.000)
+            harga_raw = item.get("price_info", [{}])[0].get("current_price", 0) if item.get("price_info") else 0
+            harga_jual = float(harga_raw) / 100000.0 if harga_raw > 0 else 0
+            
+            # Ekstrak Stok
+            stok_raw = item.get("stock_info_v2", {}).get("seller_stock", [{}])[0].get("stock", 0) if item.get("stock_info_v2") else 0
+            stok = int(stok_raw) if stok_raw else 0
+
             # Upsert ke database
             cursor.execute("""
-                INSERT INTO produk (sku, nama_produk, stok, sumber)
-                VALUES (?, ?, ?, 'shopee')
-                ON CONFLICT(sku) DO UPDATE SET sumber = 'shopee'
-            """, (item_id, f"Produk Shopee {item_id}", 10))
+                INSERT INTO produk (sku, nama_produk, harga_jual, stok, sumber)
+                VALUES (?, ?, ?, ?, 'shopee')
+                ON CONFLICT(sku) DO UPDATE SET 
+                    nama_produk = excluded.nama_produk,
+                    harga_jual = excluded.harga_jual,
+                    stok = excluded.stok,
+                    sumber = 'shopee'
+            """, (item_id, nama, harga_jual, stok))
             count += 1
             
         conn.commit()
         conn.close()
-        return True, f"Berhasil menarik {count} ID produk dari Shopee dan membersihkan data lama."
+        return True, f"Berhasil menyinkronkan {count} produk lengkap (Nama, Harga, Stok) dari Shopee."
         
     except Exception as e:
         conn.close()
