@@ -32,3 +32,8 @@ Ingat.txt
 __pycache__/
 
 .vscode/
+*.db
+config.yaml
+config.yaml
+cadangan/
+litellm_proxy/

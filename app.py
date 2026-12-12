@@ -25,7 +25,7 @@ except Exception as e:
 
 from db_setup import init_db, DB_PATH
 from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
-from crew_runner import run_diagnosis, run_usulan, run_rencana, run_eksekusi
+from crew_runner import run_diagnosis, run_usulan, run_rencana, run_eksekusi, get_llm_terakhir
 
 # Inisialisasi Database + migrasi kolom (aman untuk DB lama)
 init_db()
@@ -66,7 +66,7 @@ if not toko_aktif:
     _cek = {n: bool(os.getenv(n)) for n in ("TIKTOK_APP_KEY", "TIKTOK_APP_SECRET", "TIKTOK_SERVICE_ID")}
     st.caption("Status kredensial: " + " | ".join(f"{'✅' if ada else '❌'} {n}" for n, ada in _cek.items()))
 
-    service_id = os.getenv("TIKTOK_SERVICE_ID", "7715856976255502101")
+    service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID_DISINI")
     redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"  # PASTIKAN URL INI SESUAI
 
     auth_url = f"https://services.tiktokshop.com/open/authorize?service_id={service_id}&redirect_uri={redirect_uri}"
@@ -96,6 +96,28 @@ if "pesan_login" in st.session_state:
     jenis, teks = st.session_state.pop("pesan_login")
     getattr(st, jenis)(teks)
 
+# --- Sinkron otomatis: jika tabel produk kosong / masih berisi data contoh ---
+def _perlu_sinkron():
+    c = sqlite3.connect(DB_PATH)
+    n_contoh = c.execute("SELECT COUNT(*) FROM produk WHERE sumber IS NULL").fetchone()[0]
+    n_total = c.execute("SELECT COUNT(*) FROM produk").fetchone()[0]
+    c.close()
+    return n_contoh > 0 or n_total == 0
+
+if _perlu_sinkron() and not st.session_state.get("auto_sync_dicoba"):
+    st.session_state["auto_sync_dicoba"] = True   # hanya dicoba sekali per sesi
+    from tools.tiktok_api import sinkron_produk
+    with st.spinner("Mengambil produk asli dari TikTok Shop..."):
+        try:
+            hasil_sync = sinkron_produk()
+            st.session_state["pesan_sync"] = (
+                "success",
+                f"✅ {hasil_sync['produk']} produk / {hasil_sync['sku']} SKU tersinkron.",
+            )
+        except Exception as e:
+            st.session_state["pesan_sync"] = ("error", f"❌ Sinkron gagal: {e}")
+    st.rerun()
+
 with st.sidebar:
     st.title("MP-Connector")
     st.success(f"✅ Terhubung ke:\n\n**{nama_toko}**")
@@ -117,6 +139,8 @@ with st.sidebar:
     if "pesan_sync" in st.session_state:
         jenis, teks = st.session_state["pesan_sync"]
         getattr(st, jenis)(teks)
+
+    st.caption(f"🤖 Model AI terakhir dipakai: {get_llm_terakhir()}")
 
     st.divider()
 
@@ -150,6 +174,9 @@ try:
     if df_awal.empty:
         st.info("Tabel produk masih kosong. Klik **📥 Sinkron Produk dari TikTok** di sidebar.")
     else:
+        if df_awal["sumber"].isna().any():
+            st.warning("⚠️ Data yang tampil masih DATA CONTOH, bukan data toko asli. "
+                       "Lihat pesan di sidebar; jika sinkron gagal, salin pesan error-nya.")
         total_omzet = (df_awal["terjual_7d"] * df_awal["harga_jual"]).sum()
         total_profit = ((df_awal["harga_jual"] - df_awal["harga_modal"]) * df_awal["terjual_7d"] - df_awal["biaya_iklan_7d"]).sum()
         sku_kritis = len(df_awal[df_awal["stok"] < 10])
