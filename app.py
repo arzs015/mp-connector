@@ -60,31 +60,53 @@ if not toko_aktif:
     # --- HALAMAN LOGIN (Jika belum terhubung) ---
     st.title("🛒 Selamat Datang di MP-Connector")
     st.subheader("Hubungkan toko Anda untuk mulai menganalisis.")
+    
+    st.info("Aplikasi ini membutuhkan akses baca ke data produk Anda. Pilih platform toko Anda:")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.markdown("### 🎵 TikTok Shop")
+        st.write("Hubungkan toko TikTok Anda.")
+        # Link TikTok
+        service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID_DISINI")
+        redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"
+        auth_url_tiktok = f"https://services.tiktokshop.com/open/authorize?service_id={service_id}&redirect_uri={redirect_uri}"
+        st.markdown(f'<a href="{auth_url_tiktok}" target="_blank"><button style="background-color:#ff0050; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan TikTok</button></a>', unsafe_allow_html=True)
 
-    st.info("Aplikasi ini membutuhkan akses baca ke data produk dan pesanan Anda. Klik tombol di bawah untuk masuk ke TikTok Shop.")
-
-    # Cek kredensial (hanya menampilkan ada/tidak, TIDAK menampilkan isinya)
-    _cek = {n: bool(os.getenv(n)) for n in ("TIKTOK_APP_KEY", "TIKTOK_APP_SECRET", "TIKTOK_SERVICE_ID")}
-    st.caption("Status kredensial: " + " | ".join(f"{'✅' if ada else '❌'} {n}" for n, ada in _cek.items()))
-
-    service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID_DISINI")
-    redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"  # PASTIKAN URL INI SESUAI
-
-    auth_url = f"https://services.tiktokshop.com/open/authorize?service_id={service_id}&redirect_uri={redirect_uri}"
-
-    st.markdown(f"""
-        <a href="{auth_url}" target="_blank">
-            <button style="background-color:#ff0050; color:white; padding:15px 30px; border:none; border-radius:5px; font-size:18px; cursor:pointer; width:100%;">
-                🎵 Hubungkan Toko TikTok
-            </button>
-        </a>
-    """, unsafe_allow_html=True)
-
-    # Otorisasi terbuka di tab baru, jadi tab ini tidak otomatis ter-update.
-    st.caption("Setelah selesai memberi izin di tab TikTok, kembali ke sini lalu klik tombol di bawah.")
-    if st.button("🔄 Saya sudah otorisasi — muat ulang status", use_container_width=True):
-        st.rerun()
-    st.stop()  # HENTIKAN APLIKASI DI SINI JIKA BELUM TERHUBUNG
+    with col2:
+        st.markdown("### 🛍️ Shopee")
+        st.write("Hubungkan toko Shopee Anda.")
+        from shopee_oauth import get_shopee_auth_url
+        auth_url_shopee = get_shopee_auth_url()
+        st.markdown(f'<a href="{auth_url_shopee}" target="_blank"><button style="background-color:#ee4d2d; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan Shopee</button></a>', unsafe_allow_html=True)
+    
+    st.divider()
+    st.write("**Sudah melakukan otorisasi di tab baru?**")
+    st.write("Jika browser Anda tidak otomatis kembali ke sini, salin URL yang ada di address bar browser Anda, lalu tempel di bawah ini:")
+    
+    url_manual = st.text_input("Tempel URL Redirect (yang ada ?code=... dan shop_id=...):", type="password")
+    if st.button("Proses Otorisasi"):
+        if "code=" in url_manual:
+            code_val = url_manual.split("code=")[1].split("&")[0]
+            shop_id_val = url_manual.split("shop_id=")[1].split("&")[0] if "shop_id=" in url_manual else ""
+            
+            if "shopee" in auth_url_shopee or shop_id_val: # Asumsi dari Shopee
+                from shopee_oauth import proses_oauth_shopee
+                with st.spinner("Menukar kode Shopee..."):
+                    ok, msg = proses_oauth_shopee(code_val, shop_id_val)
+                    if ok: st.success(msg); st.rerun()
+                    else: st.error(msg)
+            else:
+                from oauth_helper import proses_oauth_tiktok
+                with st.spinner("Menukar kode TikTok..."):
+                    ok, msg = proses_oauth_tiktok(code_val)
+                    if ok: st.success(msg); st.rerun()
+                    else: st.error(msg)
+        else:
+            st.error("URL tidak valid. Pastikan ada ?code=...")
+            
+    st.stop() BELUM TERHUBUNG
 
 # ==========================================
 # 3. DASHBOARD UTAMA (Jika toko sudah terhubung)
