@@ -53,7 +53,7 @@ def _make_eksekutor(llm, max_iter: int) -> Agent:
         max_iter=max_iter
     )
 
-def run_diagnosis(platform: str = "TikTok Shop") -> Tuple[bool, str]:
+def run_diagnosis(platform: str = "Marketplace") -> Tuple[bool, str]:
     try:
         llm, _ = _build_llm_and_tools()
         analis = _make_analis(llm, int(os.getenv("AGENT_MAX_ITER", "5")))
@@ -67,7 +67,7 @@ def run_diagnosis(platform: str = "TikTok Shop") -> Tuple[bool, str]:
             agent=analis
         )
         crew = Crew(agents=[analis], tasks=[tugas], process=Process.sequential, verbose=False)
-        time.sleep(3) 
+        time.sleep(2) 
         return True, str(crew.kickoff())
     except Exception as exc: 
         return False, f"{type(exc).__name__}: {exc}"
@@ -86,7 +86,7 @@ def run_usulan(diagnosis_text: str) -> Tuple[bool, str]:
             agent=pengusul
         )
         crew = Crew(agents=[pengusul], tasks=[tugas], process=Process.sequential, verbose=False)
-        time.sleep(3)
+        time.sleep(2)
         return True, str(crew.kickoff())
     except Exception as exc: 
         return False, f"{type(exc).__name__}: {exc}"
@@ -108,7 +108,7 @@ def run_rencana(usulan_text: str) -> Tuple[bool, str]:
             agent=eksekutor
         )
         crew = Crew(agents=[eksekutor], tasks=[tugas], process=Process.sequential, verbose=False)
-        time.sleep(3)
+        time.sleep(2)
         return True, str(crew.kickoff())
     except Exception as exc: 
         return False, f"{type(exc).__name__}: {exc}"
@@ -129,7 +129,7 @@ def run_eksekusi(payload_json: str) -> Tuple[bool, str]:
             agent=eksekutor
         )
         crew = Crew(agents=[eksekutor], tasks=[tugas], process=Process.sequential, verbose=False)
-        time.sleep(3)
+        time.sleep(2)
         return True, str(crew.kickoff())
     except Exception as exc: 
         return False, f"{type(exc).__name__}: {exc}"

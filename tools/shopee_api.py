@@ -48,13 +48,14 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
         if not items:
             return False, "Tidak ada produk yang ditemukan di Shopee."
             
-        # (Catatan: Shopee butuh request kedua ke /get_item_base_info untuk dapat harga/nama)
-        # Untuk menghemat waktu, kita hanya akan update stok dummy ke database agar bisa dites.
+        # PENTING: Hapus data lama (TikTok/Dummy) sebelum memasukkan data Shopee
+        cursor.execute("DELETE FROM produk")
+        conn.commit()
         
         count = 0
         for item in items:
             item_id = str(item["item_id"])
-            # Upsert ke database (hanya ID dan nama sementara)
+            # Upsert ke database
             cursor.execute("""
                 INSERT INTO produk (sku, nama_produk, stok, sumber)
                 VALUES (?, ?, ?, 'shopee')
@@ -64,7 +65,7 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
             
         conn.commit()
         conn.close()
-        return True, f"Berhasil menarik {count} ID produk dari Shopee. (Fitur detail harga butuh request lanjutan)."
+        return True, f"Berhasil menarik {count} ID produk dari Shopee dan membersihkan data lama."
         
     except Exception as e:
         conn.close()

@@ -74,6 +74,7 @@ with tab_pengaturan:
             st.success(f"✅ Terhubung: **{toko_tiktok[0]}**")
             if st.button("Putuskan Koneksi TikTok", key="putus_tt", use_container_width=True):
                 hapus_toko_terhubung("tiktok")
+                st.session_state.clear()
                 st.rerun()
         else:
             service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID")
@@ -87,16 +88,18 @@ with tab_pengaturan:
         if toko_shopee:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
             
-            # Tombol Sinkronisasi Shopee
             if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
                 with st.spinner("Menarik data dari Shopee..."):
                     ok, msg = sinkron_produk_shopee()
-                    if ok: st.success(msg)
+                    if ok: 
+                        st.success(msg)
+                        st.session_state.clear() # Reset UI state agar bersih
+                        st.rerun()
                     else: st.error(msg)
             
-            # Tombol Putuskan
             if st.button("Putuskan Koneksi Shopee", key="putus_sp", use_container_width=True):
                 hapus_toko_terhubung("shopee")
+                st.session_state.clear()
                 st.rerun()
         else:
             try:
@@ -124,7 +127,10 @@ with tab_pengaturan:
                     ok, msg = proses_oauth_shopee(code_val, shop_id_val)
                 else:
                     ok, msg = proses_oauth_tiktok(code_val)
-                if ok: st.success(msg); st.rerun()
+                if ok: 
+                    st.success(msg)
+                    st.session_state.clear()
+                    st.rerun()
                 else: st.error(msg)
 
 # ==========================================
@@ -141,9 +147,22 @@ with tab_dashboard:
         
         with st.sidebar:
             st.header("Pengaturan Aktif")
-            platform_aktif = st.radio("Pilih Toko yang Dianalisis:", [p[0] for p in pilihan_toko])
-            nama_toko = [p[1][0] for p in pilihan_toko if p[0] == platform_aktif][0]
             
+            # Fungsi untuk membersihkan laporan lama saat ganti toko
+            def reset_state_on_change():
+                st.session_state.stage = "idle"
+                st.session_state.diagnosis = ""
+                st.session_state.usulan = ""
+                st.session_state.payload_rencana = ""
+                st.session_state.hasil_eksekusi = ""
+
+            platform_aktif = st.radio(
+                "Pilih Toko yang Dianalisis:", 
+                [p[0] for p in pilihan_toko],
+                on_change=reset_state_on_change
+            )
+            
+            nama_toko = [p[1][0] for p in pilihan_toko if p[0] == platform_aktif][0]
             st.success(f"✅ Menganalisis:\n**{nama_toko}** ({platform_aktif})")
             
             if st.button("🔄 Reset Database", use_container_width=True):
@@ -196,7 +215,7 @@ with tab_dashboard:
         if st.session_state.stage == "idle":
             if st.button("▶️ Mulai Analisis Toko", type="primary", use_container_width=True):
                 with st.spinner(f"Menganalisis data {platform_aktif}..."):
-                    # Mengirim nama platform ke AI
+                    # Kirim nama platform ke AI
                     ok, hasil = run_diagnosis(platform=platform_aktif) 
                 if ok: 
                     st.session_state.diagnosis = hasil
