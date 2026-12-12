@@ -1,5 +1,5 @@
 """
-app.py (Fase 12 - Multi-Toko UI dengan Tabs)
+app.py (Fase 12 - Final: Multi-Toko UI, OAuth, Sinkronisasi Shopee/TikTok)
 """
 import os
 import re
@@ -17,6 +17,7 @@ except Exception:
 from db_setup import init_db, DB_PATH
 from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
 from shopee_oauth import get_shopee_auth_url, proses_oauth_shopee
+from tools.shopee_api import sinkron_produk_shopee
 from crew_runner import run_diagnosis, run_usulan, run_rencana, run_eksekusi
 
 init_db()
@@ -58,7 +59,7 @@ st.markdown("Agen AI cerdas — dengan persetujuan manusia di setiap langkah.")
 tab_dashboard, tab_pengaturan = st.tabs(["📊 Dashboard Analisis", "🔗 Hubungkan Toko"])
 
 # ==========================================
-# TAB 1: PENGATURAN TOKO (Sesuai screenshot SanaSiniAI)
+# TAB 1: PENGATURAN TOKO
 # ==========================================
 with tab_pengaturan:
     st.subheader("Hubungkan Toko Anda")
@@ -85,6 +86,15 @@ with tab_pengaturan:
         st.markdown("### 🛍️ Shopee")
         if toko_shopee:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
+            
+            # Tombol Sinkronisasi Shopee
+            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
+                with st.spinner("Menarik data dari Shopee..."):
+                    ok, msg = sinkron_produk_shopee()
+                    if ok: st.success(msg)
+                    else: st.error(msg)
+            
+            # Tombol Putuskan
             if st.button("Putuskan Koneksi Shopee", key="putus_sp", use_container_width=True):
                 hapus_toko_terhubung("shopee")
                 st.rerun()
@@ -124,7 +134,7 @@ with tab_dashboard:
     if not toko_tiktok and not toko_shopee:
         st.info("👈 Silakan buka tab **'🔗 Hubungkan Toko'** terlebih dahulu untuk menyambungkan akun toko Anda.")
     else:
-        # Pilih Toko Aktif (Jika punya dua-duanya)
+        # Pilih Toko Aktif
         pilihan_toko = []
         if toko_tiktok: pilihan_toko.append(("TikTok", toko_tiktok))
         if toko_shopee: pilihan_toko.append(("Shopee", toko_shopee))
@@ -185,8 +195,9 @@ with tab_dashboard:
         # --- ALUR KERJA (Tahapan) ---
         if st.session_state.stage == "idle":
             if st.button("▶️ Mulai Analisis Toko", type="primary", use_container_width=True):
-                with st.spinner("Menganalisis data..."):
-                    ok, hasil = run_diagnosis()
+                with st.spinner(f"Menganalisis data {platform_aktif}..."):
+                    # Mengirim nama platform ke AI
+                    ok, hasil = run_diagnosis(platform=platform_aktif) 
                 if ok: 
                     st.session_state.diagnosis = hasil
                     st.session_state.stage = "diagnosis"
