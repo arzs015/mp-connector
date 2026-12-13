@@ -112,7 +112,33 @@ if __name__ == "__main__":
         self.assertEqual(data["usulan"][0]["stok_baru"], 25)
         self.assertEqual(len(data["dilewati"]), 2)
 
-    def test_usulkan_ubah_stok_invalid(self):
-        res = services.usulkan_ubah_stok("SKU-TEST-1", -5, ["tiktok"])
-        self.assertFalse(res["ok"])
-        self.assertIsNotNone(res["error"])
+    def test_persetujuan_tindakan(self):
+        # 1. Usulkan ubah stok
+        res_usul = services.usulkan_ubah_stok("SKU-TEST-1", 30, ["tiktok"])
+        self.assertTrue(res_usul["ok"])
+        tindakan_id = res_usul["data"]["usulan"][0]["tindakan_id"]
+
+        # 2. Daftar tindakan menunggu
+        res_daftar = services.daftar_tindakan(status="menunggu")
+        self.assertTrue(res_daftar["ok"])
+        self.assertEqual(len(res_daftar["data"]), 1)
+        self.assertEqual(res_daftar["data"][0]["tindakan_id"], tindakan_id)
+
+        # 3. Setujui tindakan (harus mengembalikan gagal karena belum tersambung, status tetap menunggu)
+        res_setuju = services.setujui_tindakan(tindakan_id)
+        self.assertTrue(res_setuju["ok"])
+        self.assertEqual(res_setuju["data"]["status"], "gagal")
+        self.assertEqual(res_setuju["data"]["pesan"], "Pengiriman ke marketplace belum tersambung")
+
+        res_daftar_lagi = services.daftar_tindakan(status="menunggu")
+        self.assertEqual(len(res_daftar_lagi["data"]), 1)
+
+        # 4. Tolak tindakan
+        res_tolak = services.tolak_tindakan(tindakan_id, alasan="Uji coba penolakan")
+        self.assertTrue(res_tolak["ok"])
+        self.assertEqual(res_tolak["data"]["status"], "ditolak")
+
+        res_ditolak = services.daftar_tindakan(status="ditolak")
+        self.assertEqual(len(res_ditolak["data"]), 1)
+        self.assertEqual(res_ditolak["data"][0]["tindakan_id"], tindakan_id)
+

@@ -122,6 +122,139 @@ def daftar_produk(platform: str = "", cari: str = "", halaman: int = 1) -> dict:
     except Exception as e:
         return {"ok": False, "data": None, "error": f"Gagal daftar produk: {e}"}
 
+def usulkan_ubah_stok(sku: str, stok_baru: int, platforms: list) -> dict:
+    """Membuat usulan perubahan stok untuk satu atau beberapa platform."""
+    try:
+        if stok_baru < 0:
+            return {"ok": False, "data": None, "error": "Stok baru harus berupa bilangan bulat >= 0."}
+        
+        conn = _get_conn()
+        # Cek apakah SKU ada di database
+        prod = conn.execute("SELECT * FROM produk WHERE sku = ?", (sku,)).fetchone()
+        if not prod:
+            conn.close()
+            return {"ok": False, "data": None, "error": f"SKU {sku} tidak ditemukan."}
+            
+        stok_lama = prod["stok"] if "stok" in prod.keys() else 0
+        
+        usulan_list = []
+        dilewati_list = []
+        
+        valid_platforms = {"shopee_jabar", "shopee_jogja", "tiktok"}
+        
+        for plat in platforms:
+            if plat not in valid_platforms:
+                dilewati_list.append({"platform": plat, "alasan": f"Platform '{plat}' tidak dikenal."})
+                continue
+                
+            # Periksa apakah platform ini memiliki produk dengan SKU tersebut atau sumber yang cocok
+            # Sesuai aturan: Platform yang tidak punya SKU itu masuk ke dilewati dengan alasannya
+            # Kita cek apakah ada produk dengan sumber terkait atau semua produk bisa diubah kalau ada di database.
+            # Mari pastikan: jika platform shopee_jabar / shopee_jogja, cek apakah ada row produk dengan sumber tersebut atau shopee
+            matched_prod = conn.execute(
+                "SELECT * FROM produk WHERE sku = ? AND (sumber = ? OR (? LIKE 'shopee%' AND sumber LIKE 'shopee%'))",
+                (sku, plat, plat)
+            ).fetchone()
+            
+            if not matched_prod:
+                dilewati_list.append({"platform": plat, "alasan": f"SKU {sku} tidak ditemukan di platform {plat}."})
+                continue
+                
+            # Masukkan ke riwayat_tindakan dengan status 'menunggu'
+            # Di tabel riwayat_tindakan, kolom yang ada: id, waktu, sku, jenis, nilai_lama, nilai_baru
+            # Kita perlu memastikan tabel riwayat_tindakan mendukung status, platform, ringkasan, dll. Atau kita buat/migrasikan tabelnya.
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO riwayat_tindakan (sku, jenis, nilai_lama, nilai_baru, platform, status, ringkasan) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (sku, "ubah_stok", str(stok_lama), str(stok_baru), plat, "menunggu", f"Ubah stok SKU {sku} menjadi {stok_baru}")
+            )
+            tindakan_id = cursor.lastrowid
+            conn.commit()
+            
+            usulan_list.append({
+                "platform": plat,
+                "tindakan_id": tindakan_id,
+                "stok_lama": stok_lama,
+                "stok_baru": stok_baru
+            })
+            
+        conn.close()
+        return {
+            "ok": True,
+            "data": {
+                "usulan": usulan_list,
+                "dilewati": dilewati_list
+            },
+            "error": None
+        }
+    except Exception as e:
+        return {"ok": False, "data": None, "error": f"Gagal usulkan ubah stok: {e}"}
+
+def daftar_tindakan(status: str = "menunggu") -> dict:
+    """Mengambil daftar tindakan berdasarkan status."""
+    try:
+        conn = _get_conn()
+        rows = conn.execute(
+            "SELECT * FROM riwayat_tindakan WHERE status = ? ORDER BY id DESC",
+            (status,)
+        ).fetchall()
+        conn.close()
+        
+        data = []
+        for r in rows:
+            data.append({
+                "tindakan_id": r["id"],
+                "jenis": r["jenis"] if "jenis" in r.keys() else "ubah_stok",
+                "platform": r["platform"] if "platform" in r.keys() and r["platform"] else "tiktok",
+                "ringkasan": r["ringkasan"] if "ringkasan" in r.keys() and r["ringkasan"] else f"Ubah SKU {r['sku']}",
+                "dibuat_pada": r["waktu"] if "waktu" in r.keys() else "",
+                "status": r["status"] if "status" in r.keys() else "menunggu"
+            })
+            
+        return {"ok": True, "data": data, "error": None}
+    except Exception as e:
+        return {"ok": False, "data": None, "error": f"Gagal daftar tindakan: {e}"}
+
+def setujui_tindakan(tindakan_id: int) -> dict:
+    """Menyetujui tindakan. Karena pengiriman belum tersambung, kembalikan status gagal."""
+    try:
+        conn = _get_conn()
+        row = conn.execute("SELECT * FROM riwayat_tindakan WHERE id = ?", (tindakan_id,)).fetchone()
+        if not row:
+            conn.close()
+            return {"ok": False, "data": None, "error": f"Tindakan ID {tindakan_id} tidak ditemukan."}
+            
+        # Sesuai instruksi: "setujui_tindakan JANGAN pura-pura sukses. Kembalikan status: 'gagal' dengan pesan Indonesia 'Pengiriman ke marketplace belum tersambung', dan status usulan tetap menunggu."
+        conn.close()
+        return {
+            "ok": True,
+            "data": {
+                "status": "gagal",
+                "pesan": "Pengiriman ke marketplace belum tersambung"
+            },
+            "error": None
+        }
+    except Exception as e:
+        return {"ok": False, "data": None, "error": f"Gagal menyetujui tindakan: {e}"}
+
+def tolak_tindakan(tindakan_id: int, alasan: str = "") -> dict:
+    """Menolak tindakan dan mengubah status menjadi ditolak."""
+    try:
+        conn = _get_conn()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE riwayat_tindakan SET status = ? WHERE id = ?", ("ditolak", tindakan_id))
+        conn.commit()
+        conn.close()
+        return {
+            "ok": True,
+            "data": {
+                "status": "ditolak"
+            },
+            "error": None
+        }
+    except Exception as e:
+        return {"ok": False, "data": None, "error": f"Gagal menolak tindakan: {e}"}
+
 def ringkasan_omzet(platform: str, periode: str) -> dict:
     try:
         conn = _get_conn()
@@ -158,3 +291,4 @@ def ringkasan_omzet(platform: str, periode: str) -> dict:
         }
     except Exception as e:
         return {"ok": False, "data": None, "error": f"Gagal ringkasan omzet: {e}"}
+

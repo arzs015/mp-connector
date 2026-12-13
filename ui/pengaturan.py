@@ -29,6 +29,16 @@ def render():
         st.markdown("### 🎵 TikTok Shop")
         if toko_tiktok:
             st.success(f"✅ Terhubung: **{toko_tiktok[0]}**")
+            if st.button("📥 Sinkron Produk TikTok", key="sync_tiktok_btn", type="primary", use_container_width=True):
+                with st.spinner("Menyinkronkan produk TikTok..."):
+                    from services import sinkron_produk
+                    res_sync = sinkron_produk("tiktok")
+                    if res_sync["ok"]:
+                        d = res_sync["data"]
+                        st.success(f"Berhasil sinkron {d['jumlah_produk']} produk ({d['jumlah_sku']} SKU).")
+                        st.rerun()
+                    else:
+                        st.error(f"Gagal sinkron: {res_sync['error']}")
             if st.button("Putuskan Koneksi TikTok", key="disconnect_tiktok_btn_pengaturan", use_container_width=True):
                 hapus_toko_terhubung("tiktok")
                 st.session_state.clear()
@@ -44,6 +54,19 @@ def render():
         st.markdown("### 🛍️ Shopee")
         if toko_shopee:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
+            if st.button("📥 Sinkron Produk Shopee", key="sync_shopee_btn", type="primary", use_container_width=True):
+                with st.spinner("Menyinkronkan produk Shopee..."):
+                    from services import sinkron_produk
+                    # Coba shopee_jabar dulu, lalu shopee_jogja
+                    res_sync = sinkron_produk("shopee_jabar")
+                    if not res_sync["ok"]:
+                        res_sync = sinkron_produk("shopee_jogja")
+                    if res_sync["ok"]:
+                        d = res_sync["data"]
+                        st.success(f"Berhasil sinkron {d['jumlah_produk']} produk ({d['jumlah_sku']} SKU).")
+                        st.rerun()
+                    else:
+                        st.error(f"Gagal sinkron: {res_sync['error']}")
             if st.button("Putuskan Koneksi Shopee", key="disconnect_shopee_btn_pengaturan", use_container_width=True):
                 hapus_toko_terhubung("shopee")
                 st.session_state.clear()

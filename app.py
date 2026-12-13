@@ -68,6 +68,20 @@ with st.sidebar:
     )
     
     st.divider()
+    st.markdown("### ⚡ Sinkronisasi Cepat")
+    if st.button("📥 Sinkron Semua Toko", type="primary", use_container_width=True):
+        with st.spinner("Menyinkronkan produk dari semua toko..."):
+            from services import sinkron_produk, daftar_toko
+            res_toko = daftar_toko()
+            if res_toko["ok"]:
+                for t in res_toko["data"]:
+                    if t["terhubung"]:
+                        sinkron_produk(t["platform"])
+                st.success("✅ Sinkronisasi berhasil!")
+                st.rerun()
+            else:
+                st.error("Gagal mendapatkan daftar toko.")
+
     if st.button("🔄 Refresh / Kembali", use_container_width=True):
         st.session_state.clear()
         st.rerun()

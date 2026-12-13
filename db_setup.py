@@ -80,6 +80,10 @@ def init_db():
     _tambah_kolom(cursor, "toko_terhubung", "access_expire_at", "INTEGER")
     _tambah_kolom(cursor, "toko_terhubung", "refresh_expire_at", "INTEGER")
 
+    _tambah_kolom(cursor, "riwayat_tindakan", "platform", "TEXT")
+    _tambah_kolom(cursor, "riwayat_tindakan", "status", "TEXT DEFAULT 'menunggu'")
+    _tambah_kolom(cursor, "riwayat_tindakan", "ringkasan", "TEXT")
+
     conn.commit()
     conn.close()
     return is_new
