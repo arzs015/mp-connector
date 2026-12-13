@@ -59,13 +59,13 @@ def status_koneksi(platform: str) -> dict:
         conn.close()
         
         if not row:
-            return {"ok": True, "data": {"terhubung": False, \"kedaluwarsa_pada\": None}, \"error\": f\"Toko {platform} terputus atau belum terhubung.\"}
+            return {"ok": True, "data": {"terhubung": False, "kedaluwarsa_pada": None}, "error": f"Toko {platform} terputus atau belum terhubung."}
             
         exp = row["access_expire_at"]
         exp_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp)) if exp else None
         return {"ok": True, "data": {"terhubung": True, "kedaluwarsa_pada": exp_str}, "error": None}
     except Exception as e:
-        return {"ok": False, "data": None, \"error\": f\"Gagal status koneksi: {e}\"}
+        return {"ok": False, "data": None, "error": f"Gagal status koneksi: {e}"}
 
 
 def sinkron_produk(platform: str) -> dict:
