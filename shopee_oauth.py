@@ -17,6 +17,20 @@ def _generate_sign(path: str, partner_id: str, partner_key: str, access_token: s
     base_string = f"{partner_id}{path}{timestamp}{access_token}{shop_id}"
     sign = hmac.new(partner_key.encode('utf-8'), base_string.encode('utf-8'), hashlib.sha256).hexdigest()
     return timestamp, sign
+def _ambil_nama_toko_shopee(partner_id, partner_key, access_token, shop_id) -> str:
+    """Mengambil nama toko asli dari endpoint Shopee /api/v2/shop/get_shop_info."""
+    try:
+        path = "/api/v2/shop/get_shop_info"
+        timestamp, sign = _generate_sign(path, partner_id, partner_key, access_token, str(shop_id))
+        url = f"https://partner.shopeemobile.com{path}?partner_id={partner_id}&timestamp={timestamp}&access_token={access_token}&shop_id={shop_id}&sign={sign}"
+        res = requests.get(url, timeout=10)
+        data = res.json()
+        if "response" in data:
+            return data["response"].get("shop_name", "Shopee Store")
+    except Exception:
+        pass
+    return "Shopee Store"
+
 
 def get_shopee_auth_url() -> str:
     partner_id = os.getenv("SHOPEE_PARTNER_ID")
@@ -49,23 +63,25 @@ def proses_oauth_shopee(code: str, shop_id: str) -> tuple[bool, str]:
         refresh_expire_at = now + 2592000
         
         actual_shop_id = data.get("shop_id", shop_id) 
+        shop_name = _ambil_nama_toko_shopee(partner_id, partner_key, access_token, actual_shop_id)
         
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         cursor.execute("""
             INSERT INTO toko_terhubung (platform, shop_name, shop_id, access_token, refresh_token, shop_cipher, access_expire_at, refresh_expire_at)
-            VALUES ('shopee', 'Shopee Store', ?, ?, ?, ?, ?, ?)
+            VALUES ('shopee', ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(platform) DO UPDATE SET
+            shop_name=excluded.shop_name,
             shop_id=excluded.shop_id,
             access_token=excluded.access_token,
             refresh_token=excluded.refresh_token,
             shop_cipher=excluded.shop_cipher,
             access_expire_at=excluded.access_expire_at,
             refresh_expire_at=excluded.refresh_expire_at
-        """, (str(actual_shop_id), access_token, refresh_token, str(actual_shop_id), access_expire_at, refresh_expire_at))
+        """, (shop_name, str(actual_shop_id), access_token, refresh_token, str(actual_shop_id), access_expire_at, refresh_expire_at))
         conn.commit()
         conn.close()
-        return True, "Berhasil terhubung ke Shopee!"
+        return True, f"Berhasil terhubung ke {shop_name}!"
     except Exception as e:
         return False, f"Error jaringan: {e}"
 
@@ -114,12 +130,15 @@ def ambil_kredensial_shopee(platform: str = "shopee") -> dict:
                 new_access_expire_at = int(time.time()) + expire_in
                 new_refresh_expire_at = int(time.time()) + 2592000
                 
+                # Update shop_name juga saat refresh untuk memastikan selalu up-to-date
+                shop_name = _ambil_nama_toko_shopee(partner_id, partner_key, new_access_token, shop_id)
+                
                 conn = sqlite3.connect(DB_PATH)
                 conn.execute("""
                     UPDATE toko_terhubung 
-                    SET access_token = ?, refresh_token = ?, access_expire_at = ?, refresh_expire_at = ?
+                    SET shop_name = ?, access_token = ?, refresh_token = ?, access_expire_at = ?, refresh_expire_at = ?
                     WHERE platform = ?
-                """, (new_access_token, new_refresh_token, new_access_expire_at, new_refresh_expire_at, platform))
+                """, (shop_name, new_access_token, new_refresh_token, new_access_expire_at, new_refresh_expire_at, platform))
                 conn.commit()
                 conn.close()
                 
