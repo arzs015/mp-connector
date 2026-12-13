@@ -18,9 +18,25 @@ except Exception:
 
 from db_setup import init_db, DB_PATH
 from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
-from shopee_oauth import get_shopee_auth_url, proses_oauth_shopee
-from tools.shopee_api import sinkron_produk_shopee
-from tools.tiktok_api import sinkron_produk # Pastikan fungsi ini ada di tools/tiktok_api.py
+
+# AMANKAN IMPORT SHOPEE
+try:
+    from shopee_oauth import get_shopee_auth_url, proses_oauth_shopee
+except ImportError:
+    get_shopee_auth_url = None
+    proses_oauth_shopee = None
+
+# AMANKAN IMPORT SINKRON PRODUK
+try:
+    from tools.shopee_api import sinkron_produk_shopee
+except ImportError:
+    sinkron_produk_shopee = None
+
+try:
+    from tools.tiktok_api import sinkron_produk
+except ImportError:
+    sinkron_produk = None
+
 from crew_runner import run_diagnosis, run_usulan, run_rencana, run_eksekusi
 
 init_db()
@@ -137,13 +153,19 @@ with tab_pengaturan:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
             st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('shopee')}**")
             
-            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
-                with st.spinner("Menarik data dari Shopee..."):
-                    ok, msg = sinkron_produk_shopee()
-                    if ok: 
-                        st.success(msg)
-                        st.rerun()
-                    else: st.error(msg)
+                        if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tt", use_container_width=True):
+                if sinkron_produk is None:
+                    st.error("Fungsi sinkron_produk belum ada di tools/tiktok_api.py")
+                else:
+                    with st.spinner("Menarik data dari TikTok..."):
+                        try:
+                            ok, msg = sinkron_produk()
+                            if ok: 
+                                st.success(msg)
+                                st.rerun()
+                            else: st.error(msg)
+                        except Exception as e:
+                            st.error(f"Gagal memanggil fungsi sinkron TikTok: {e}")
             
             if st.button("Putuskan Koneksi Shopee", key="putus_sp", use_container_width=True):
                 hapus_toko_terhubung("shopee")
