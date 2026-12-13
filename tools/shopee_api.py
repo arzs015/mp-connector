@@ -26,10 +26,9 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
     
     if not row:
         conn.close()
-        return False, "Toko Shopee belum terhubung. Silakan login dulu."
+        return False, "Toko Shopee belum terhubung."
     
     access_token = row[0]
-    # Pastikan shop_id dibaca sebagai integer murni
     shop_id = int(row[1]) if str(row[1]).isdigit() else row[1]
     
     try:
@@ -43,17 +42,17 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
         
         if "response" not in data1:
             conn.close()
-            return False, f"Gagal dari Shopee: {data1.get('error', 'Error')} - {data1.get('message', '')}"
+            return False, f"Gagal Shopee: {data1.get('error', 'Error')} - {data1.get('message', '')}"
             
         items = data1["response"].get("item", [])
         if not items:
             conn.close()
             return False, "Tidak ada produk yang ditemukan di Shopee."
-            
+
         item_ids = [str(item["item_id"]) for item in items]
         item_ids_str = ",".join(item_ids)
 
-        # LANGKAH 2: Ambil Detail Produk (Nama, Harga, Stok) berdasarkan ID
+        # LANGKAH 2: Ambil Detail Produk
         path2 = "/api/v2/product/get_item_base_info"
         timestamp2, sign2 = _generate_sign(path2, partner_id, partner_key, access_token, str(shop_id))
         url2 = f"https://partner.shopeemobile.com{path2}?partner_id={partner_id}&timestamp={timestamp2}&access_token={access_token}&shop_id={shop_id}&sign={sign2}&item_id_list={item_ids_str}"
@@ -63,43 +62,39 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
 
         if "response" not in data2:
              conn.close()
-             return False, f"Gagal mengambil detail produk: {data2.get('error', 'Error')}"
+             return False, f"Gagal detail Shopee: {data2.get('error', 'Error')}"
 
         items_detail = data2["response"].get("item_list", [])
+        if not items_detail:
+            conn.close()
+            return False, "Gagal: Detail produk kosong dari Shopee."
 
-        # Hapus data lama sebelum memasukkan data Shopee
+        # PENTING: Hapus data lama HANYA JIKA data baru sudah berhasil ditarik sepenuhnya
         cursor.execute("DELETE FROM produk")
         conn.commit()
         
         count = 0
+        now = time.strftime("%Y-%m-%d %H:%M:%S")
         for item in items_detail:
             item_id = str(item.get("item_id", ""))
             nama = item.get("item_name", f"Produk Shopee {item_id}")
             
-            # Ekstrak Harga (Shopee menyimpannya dalam format desimal, misal 15000000 = Rp 150.000)
             harga_raw = item.get("price_info", [{}])[0].get("current_price", 0) if item.get("price_info") else 0
             harga_jual = float(harga_raw) / 100000.0 if harga_raw > 0 else 0
             
-            # Ekstrak Stok
             stok_raw = item.get("stock_info_v2", {}).get("seller_stock", [{}])[0].get("stock", 0) if item.get("stock_info_v2") else 0
             stok = int(stok_raw) if stok_raw else 0
 
-            # Upsert ke database
             cursor.execute("""
-                INSERT INTO produk (sku, nama_produk, harga_jual, stok, sumber)
-                VALUES (?, ?, ?, ?, 'shopee')
-                ON CONFLICT(sku) DO UPDATE SET 
-                    nama_produk = excluded.nama_produk,
-                    harga_jual = excluded.harga_jual,
-                    stok = excluded.stok,
-                    sumber = 'shopee'
-            """, (item_id, nama, harga_jual, stok))
+                INSERT INTO produk (sku, nama_produk, harga_jual, stok, sumber, diperbarui)
+                VALUES (?, ?, ?, ?, 'shopee', ?)
+            """, (item_id, nama, harga_jual, stok, now))
             count += 1
             
         conn.commit()
         conn.close()
-        return True, f"Berhasil menyinkronkan {count} produk lengkap dari Shopee."
+        return True, f"Berhasil menyinkronkan {count} produk dari Shopee."
         
     except Exception as e:
         conn.close()
-        return False, f"Error: {e}"
+        return False, f"Error sistem Shopee: {e}"

@@ -154,31 +154,32 @@ with tab_pengaturan:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
             st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('shopee')}**")
             
-            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
-                if sinkron_produk_shopee is None:
-                    st.error("Fungsi sinkron_produk_shopee belum ada.")
-                else:
-                    with st.spinner("Menarik data dari Shopee..."):
-                        ok, msg = sinkron_produk_shopee()
+                        # Tombol Sinkron TikTok
+                        # Tombol Sinkron TikTok
+            if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tt", use_container_width=True):
+                with st.spinner("Menarik data dari TikTok..."):
+                    try:
+                        ok, msg = sinkron_produk() # Kini hanya 2 nilai
                         if ok: 
                             st.success(msg)
                             st.rerun()
                         else: 
                             st.error(msg)
-            
-            if st.button("Putuskan Koneksi Shopee", key="putus_sp", use_container_width=True):
-                hapus_toko_terhubung("shopee")
-                st.session_state.clear()
-                st.rerun()
-        else:
-            if get_shopee_auth_url is None:
-                st.error("Modul shopee_oauth tidak ditemukan.")
-            else:
-                try:
-                    auth_url_shopee = get_shopee_auth_url()
-                    st.markdown(f'<a href="{auth_url_shopee}" target="_blank"><button style="background-color:#ee4d2d; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan Shopee</button></a>', unsafe_allow_html=True)
-                except Exception as e:
-                    st.error(f"Gagal memuat tombol Shopee: {e}")
+                    except Exception as e:
+                        st.error(f"Error: {e}")
+
+            # Tombol Sinkron Shopee
+            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
+                with st.spinner("Menarik data dari Shopee..."):
+                    try:
+                        ok, msg = sinkron_produk_shopee() # Kini hanya 2 nilai
+                        if ok: 
+                            st.success(msg)
+                            st.rerun()
+                        else: 
+                            st.error(msg)
+                    except Exception as e:
+                        st.error(f"Error: {e}")
 
     st.divider()
     st.write("**Manual Otorisasi (Jika browser tidak kembali otomatis):**")
