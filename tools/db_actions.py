@@ -1,8 +1,5 @@
 """
-tools/db_actions.py
--------------------
-Tool untuk membaca & mengubah data marketplace langsung dari SQLite.
-Termasuk tool 'Baca Riwayat' untuk fungsi Memori Agen.
+tools/db_actions.py (Ultimate Anti-None Version)
 """
 import sqlite3
 import os
@@ -12,6 +9,19 @@ from db_setup import DB_PATH
 
 def _get_conn():
     return sqlite3.connect(DB_PATH)
+
+# FUNGSI PELINDUNG AGAR TIDAK ERROR SAAT DATA NONE / KOSONG
+def _safe_float(val):
+    try:
+        return float(val) if val is not None else 0.0
+    except:
+        return 0.0
+
+def _safe_int(val):
+    try:
+        return int(val) if val is not None else 0
+    except:
+        return 0
 
 def _baca_semua_produk() -> List[Dict]:
     conn = _get_conn()
@@ -23,13 +33,13 @@ def _baca_semua_produk() -> List[Dict]:
     return rows
 
 def _hitung_metrik(row: Dict) -> Dict[str, float]:
-    harga = float(row["harga_jual"])
-    modal = float(row["harga_modal"])
-    stok = int(row["stok"])
-    laku7 = int(row["terjual_7d"])
-    laku30 = int(row["terjual_30d"])
-    iklan = float(row["biaya_iklan_7d"])
-    konversi = float(row["konversi_7d"])
+    harga = _safe_float(row.get("harga_jual"))
+    modal = _safe_float(row.get("harga_modal"))
+    stok = _safe_int(row.get("stok"))
+    laku7 = _safe_int(row.get("terjual_7d"))
+    laku30 = _safe_int(row.get("terjual_30d"))
+    iklan = _safe_float(row.get("biaya_iklan_7d"))
+    konversi = _safe_float(row.get("konversi_7d"))
 
     margin = harga - modal
     velocity = laku30 / 30 if laku30 > 0 else 0
@@ -54,10 +64,16 @@ def baca_data_toko(keterangan: str = "semua") -> str:
     header = f"{'SKU':<10} {'Produk':<22} {'Stok':>5} {'7d':>4} {'Iklan':>8} {'Konv%':>6}"
     lines.append(header)
     lines.append("-" * len(header))
+    
     for r in rows:
+        # Menggunakan 'or' agar jika None, diganti teks default
+        sku_val = str(r.get('sku') or '-')
+        nama_val = str(r.get('nama_produk') or 'Tanpa Nama')[:21]
+        
         lines.append(
-            f"{r['sku']:<10} {r['nama_produk'][:21]:<22} {r['stok']:>5} {r['terjual_7d']:>4} "
-            f"{r['biaya_iklan_7d']:>8,} {r['konversi_7d']:>5.1f}%"
+            f"{sku_val:<10} {nama_val:<22} {_safe_int(r.get('stok')):>5} "
+            f"{_safe_int(r.get('terjual_7d')):>4} {_safe_int(r.get('biaya_iklan_7d')):>8,} "
+            f"{_safe_float(r.get('konversi_7d')):>5.1f}%"
         )
     return "\n".join(lines)
 
@@ -68,8 +84,10 @@ def hitung_metrik_sku(sku: str) -> str:
         rows = _baca_semua_produk()
         row = next((r for r in rows if r["sku"] == sku), None)
         if not row: return f"SKU '{sku}' tidak ditemukan."
+        
         m = _hitung_metrik(row)
-        return f"METRIK {sku} — {row['nama_produk']}\nMargin: Rp{m['margin_rp']:,} ({m['margin_persen']:.1f}%)\nStok: {row['stok']} unit\nHabis dalam: {m['hari_habis']:.1f} hari\nACOS: {m['acos']:.1f}%"
+        nama_produk = row.get('nama_produk') or 'Tanpa Nama'
+        return f"METRIK {sku} — {nama_produk}\nMargin: Rp{m['margin_rp']:,} ({m['margin_persen']:.1f}%)\nStok: {_safe_int(row.get('stok'))} unit\nHabis dalam: {m['hari_habis']:.1f} hari\nACOS: {m['acos']:.1f}%"
     except Exception as exc:
         return f"Gagal: {exc}"
 
