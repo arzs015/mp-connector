@@ -1,8 +1,8 @@
 """
-ui/beranda.py - Halaman Beranda (Omzet, profit, status toko)
+ui/beranda.py - Halaman Beranda (Omzet, profit, status toko) menggunakan services/ backend.
 """
 import streamlit as st
-from ui.mock_data import daftar_toko, ringkasan_omzet
+from services import daftar_toko, ringkasan_omzet, status_koneksi
 
 def render():
     st.title("📊 Beranda & Ringkasan Toko")
@@ -14,6 +14,16 @@ def render():
         return
 
     toko_list = res_toko["data"]
+
+    # Cek status koneksi per toko dan tampilkan pesan error jika terputus
+    for toko in toko_list:
+        res_stat = status_koneksi(toko["platform"])
+        if res_stat["ok"]:
+            is_conn = res_stat["data"]["terhubung"]
+            if not is_conn:
+                st.warning(f"⚠️ Toko **{toko['nama_toko']}** (`{toko['platform']}`) terputus atau belum terhubung.")
+        else:
+            st.error(f"Gagal cek status koneksi {toko['platform']}: {res_stat['error']}")
 
     # Pilih Periode
     periode = st.selectbox("Periode Analisis:", ["hari_ini", "7_hari", "bulan_ini"], format_func=lambda x: {
@@ -39,7 +49,6 @@ def render():
                 st.metric("Profit", f"Rp {d['profit']:,.0f}".replace(",", "."))
                 st.metric("Pesanan", f"{d['jumlah_pesanan']} transaksi")
             else:
-                st.warning("Gagal memuat ringkasan.")
-
-    st.divider()
-    st.info("💡 **Tips Frontend:** Data di atas menggunakan data tiruan sesuai kontrak `docs/API.md` dan akan otomatis terhubung ke backend ketika modul backend siap.")
+                st.metric("Omzet", "Rp 0")
+                st.metric("Profit", "Rp 0")
+                st.metric("Pesanan", "0 transaksi")

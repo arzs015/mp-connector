@@ -1,14 +1,14 @@
 """
-ui/edit_produk.py - Halaman Edit/Buat Produk & Persetujuan (GATE)
+ui/edit_produk.py - Halaman Persetujuan & Usulan Tindakan menggunakan services/ backend.
 """
 import streamlit as st
-from ui.mock_data import daftar_toko, daftar_tindakan, setujui_tindakan, tolak_tindakan, usulkan_edit_produk, usulkan_produk_baru
+from services import daftar_toko, daftar_tindakan, setujui_tindakan, tolak_tindakan, usulkan_ubah_stok
 
 def render():
-    st.title("🛡️ Persetujuan Tindakan & Edit Produk (GATE)")
+    st.title("🛡️ Persetujuan Tindakan & Ubah Stok (GATE)")
     st.write("Semua aksi perubahan data ke marketplace wajib melalui persetujuan (GATE) manusia.")
 
-    tab_persetujuan, tab_edit_buat = st.tabs(["📝 Daftar Tindakan (GATE)", "✍️ Usulkan Perubahan / Produk Baru"])
+    tab_persetujuan, tab_edit = st.tabs(["📝 Daftar Tindakan (GATE)", "✍️ Usulkan Ubah Stok"])
 
     with tab_persetujuan:
         st.subheader("Daftar Tindakan Menunggu Persetujuan")
@@ -42,37 +42,28 @@ def render():
                                 st.warning("Tindakan berhasil ditolak.")
                                 st.rerun()
 
-    with tab_edit_buat:
-        st.subheader("Usulkan Perubahan Harga/Stok atau Produk Baru")
-        pilihan_aksi = st.radio("Pilih Jenis Usulan:", ["Usulkan Edit Produk", "Usulkan Produk Baru"])
+    with tab_edit:
+        st.subheader("Usulkan Perubahan Stok SKU")
+        sku_input = st.text_input("SKU Produk:", value="SKU-001")
+        stok_baru_input = st.number_input("Stok Baru:", min_value=0, value=25, step=1)
 
         res_toko = daftar_toko()
         toko_list = res_toko["data"] if res_toko["ok"] else []
-        platform_options = {t["nama_toko"]: t["platform"] for t in toko_list}
+        all_platforms = [t["platform"] for t in toko_list]
 
-        if pilihan_aksi == "Usulkan Edit Produk":
-            produk_id = st.number_input("ID Produk:", min_value=1, value=1, step=1)
-            harga_baru = st.number_input("Harga Baru (Rp):", min_value=0, value=130000, step=1000)
-            stok_baru = st.number_input("Stok Baru:", min_value=0, value=50, step=1)
+        selected_platforms = st.multiselect("Pilih Platform Target:", all_platforms, default=all_platforms)
 
-            if st.button("Kirim Usulan Edit", type="primary"):
-                perubahan = {"harga": harga_baru, "stok": stok_baru}
-                res_usul = usulkan_edit_produk(produk_id, perubahan)
+        if st.button("Kirim Usulan Ubah Stok", type="primary"):
+            if not selected_platforms:
+                st.error("Pilih minimal satu platform target.")
+            else:
+                res_usul = usulkan_ubah_stok(sku_input, int(stok_baru_input), selected_platforms)
                 if res_usul["ok"]:
-                    st.success(f"Usulan berhasil disimpan dengan ID: {res_usul['data']['tindakan_id']}. Silakan setujui di tab Daftar Tindakan.")
+                    d = res_usul["data"]
+                    st.success(f"Berhasil membuat {len(d['usulan'])} usulan tindakan.")
+                    for item in d["usulan"]:
+                        st.info(f"Platform: {item['platform']}, Tindakan ID: {item['tindakan_id']}, Stok: {item['stok_lama']} ➡️ {item['stok_baru']}")
+                    for item in d["dilewati"]:
+                        st.warning(f"Dilewati ({item['platform']}): {item['alasan']}")
                 else:
-                    st.error("Gagal mengirim usulan.")
-        else:
-            pilihan_nama_toko = st.selectbox("Toko Platform:", list(platform_options.keys()) if platform_options else ["shopee_jabar"])
-            plat_target = platform_options.get(pilihan_nama_toko, "shopee_jabar")
-            nama_produk = st.text_input("Nama Produk Baru:", value="Produk Baru Contoh")
-            harga_produk = st.number_input("Harga (Rp):", min_value=0, value=100000, step=1000)
-            stok_produk = st.number_input("Stok Awal:", min_value=0, value=10, step=1)
-
-            if st.button("Kirim Usulan Produk Baru", type="primary"):
-                data_baru = {"nama": nama_produk, "harga": harga_produk, "stok": stok_produk}
-                res_usul = usulkan_produk_baru(plat_target, data_baru)
-                if res_usul["ok"]:
-                    st.success(f"Usulan produk baru berhasil disimpan dengan ID: {res_usul['data']['tindakan_id']}.")
-                else:
-                    st.error("Gagal mengirim usulan produk baru.")
+                    st.error(f"Gagal usulkan ubah stok: {res_usul['error']}")

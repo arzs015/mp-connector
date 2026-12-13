@@ -15,7 +15,7 @@ def _generate_sign(path: str, partner_id: str, partner_key: str, access_token: s
     sign = hmac.new(partner_key.encode('utf-8'), base_string.encode('utf-8'), hashlib.sha256).hexdigest()
     return timestamp, sign
 
-def sinkron_produk_shopee() -> tuple[bool, str]:
+def sinkron_produk_shopee(platform: str = "shopee_jabar") -> tuple[bool, str]:
     partner_id = os.getenv("SHOPEE_PARTNER_ID")
     partner_key = os.getenv("SHOPEE_PARTNER_KEY")
     
@@ -67,7 +67,8 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
             conn.close()
             return False, "Gagal: Detail produk kosong dari Shopee."
 
-        cursor.execute("DELETE FROM produk")
+        # Jangan hapus data toko lain (hapus hanya data untuk sumber platform ini)
+        cursor.execute("DELETE FROM produk WHERE sumber = ?", (platform,))
         conn.commit()
         
         count = 0
@@ -82,19 +83,25 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
             stok_raw = item.get("stock_info_v2", {}).get("seller_stock", [{}])[0].get("stock", 0) if item.get("stock_info_v2") else 0
             stok = int(stok_raw) if stok_raw else 0
 
-            # Masukkan nilai 0 untuk kolom yang tidak disediakan Shopee
             cursor.execute("""
                 INSERT INTO produk (
                     sku, nama_produk, kategori, harga_jual, harga_modal, stok, 
                     terjual_7d, terjual_30d, biaya_iklan_7d, klik_7d, konversi_7d, rating, 
-                    sumber, diperbarui
-                ) VALUES (?, ?, '-', ?, 0, ?, 0, 0, 0, 0, 0, 0, 'shopee', ?)
-            """, (item_id, nama, harga_jual, stok, now))
+                    sumber, diperbarui, product_id
+                ) VALUES (?, ?, '-', ?, 0, ?, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+                ON CONFLICT(sku) DO UPDATE SET
+                    nama_produk=excluded.nama_produk,
+                    harga_jual=excluded.harga_jual,
+                    stok=excluded.stok,
+                    sumber=excluded.sumber,
+                    diperbarui=excluded.diperbarui,
+                    product_id=excluded.product_id
+            """, (item_id, nama, harga_jual, stok, platform, now, item_id))
             count += 1
             
         conn.commit()
         conn.close()
-        return True, f"Berhasil menyinkronkan {count} produk dari Shopee."
+        return True, f"Berhasil menyinkronkan {count} produk dari Shopee ({platform})."
         
     except Exception as e:
         conn.close()

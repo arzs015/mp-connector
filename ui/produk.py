@@ -1,8 +1,9 @@
 """
-ui/produk.py - Halaman Produk (Daftar, cari, filter per toko)
+ui/produk.py - Halaman Produk (Daftar, cari, filter per toko) menggunakan services/ backend.
 """
 import streamlit as st
-from ui.mock_data import daftar_toko, daftar_produk
+import pandas as pd
+from services import daftar_toko, daftar_produk
 
 def render():
     st.title("📦 Daftar & Manajemen Produk")
@@ -35,8 +36,6 @@ def render():
     st.markdown(f"Ditemukan **{total}** produk untuk toko **{pilihan_nama_toko}**.")
 
     if items:
-        # Tampilkan sebagai tabel rapi
-        import pandas as pd
         df = pd.DataFrame(items)
         st.dataframe(df, use_container_width=True, hide_index=True)
     else:

@@ -26,7 +26,7 @@ class TestServices(unittest.TestCase):
             [
                 ("SKU-TEST-1", "Produk Mock 1", "Fashion", 50000, 25000, 10, "tiktok", "p1"),
                 ("SKU-TEST-2", "Produk Mock 2", "Elektronik", 150000, 100000, 0, "tiktok", "p2"),
-                ("SKU-TEST-3", "Produk Shopee 1", "Kecantikan", 75000, 40000, 5, "shopee", "s1"),
+                ("SKU-TEST-3", "Produk Shopee 1", "Kecantikan", 75000, 40000, 5, "shopee_jabar", "s1"),
             ]
         )
         conn.commit()

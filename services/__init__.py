@@ -1,9 +1,5 @@
 """
-services/__init__.py
--------------------
-Modul layanan backend untuk Frontend MP-Connector sesuai kontrak docs/API.md.
-Semua fungsi mengembalikan {"ok": bool, "data": <isi>, "error": str | None}.
-Dilengkapi dengan try-except penanganan error berbahasa Indonesia, tanpa melempar exception.
+services/__init__.py - Backend services for MP-Connector
 """
 import sqlite3
 import time
@@ -15,12 +11,11 @@ def _get_conn():
     return conn
 
 def daftar_toko() -> dict:
-    """Mengembalikan daftar toko dan status koneksinya."""
     try:
         platforms_def = [
-            ("shopee_jabar", "Shopee Jabar"),
-            ("shopee_jogja", "Shopee Jogja"),
-            ("tiktok", "TikTok Shop")
+            ("shopee_jabar", "Shopee Jabar Official"),
+            ("shopee_jogja", "Shopee Jogja Store"),
+            ("tiktok", "Stroban TikTok Shop")
         ]
         conn = _get_conn()
         rows = conn.execute("SELECT platform, shop_name FROM toko_terhubung").fetchall()
@@ -39,17 +34,16 @@ def daftar_toko() -> dict:
         return {"ok": False, "data": None, "error": f"Gagal daftar toko: {e}"}
 
 def status_koneksi(platform: str) -> dict:
-    """Cek status koneksi toko tertentu."""
     try:
         conn = _get_conn()
         row = conn.execute(
-            "SELECT shop_name, access_expire_at FROM toko_terhubung WHERE platform = ?",
-            (platform,)
+            "SELECT shop_name, access_expire_at FROM toko_terhubung WHERE platform = ? OR (? = 'shopee' AND platform LIKE 'shopee%')",
+            (platform, platform)
         ).fetchone()
         conn.close()
         
         if not row:
-            return {"ok": True, "data": {"terhubung": False, "kedaluwarsa_pada": None}, "error": None}
+            return {"ok": True, "data": {"terhubung": False, "kedaluwarsa_pada": None}, "error": f"Toko {platform} terputus atau belum terhubung."}
             
         exp = row["access_expire_at"]
         exp_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp)) if exp else None
@@ -59,7 +53,6 @@ def status_koneksi(platform: str) -> dict:
 
 
 def sinkron_produk(platform: str) -> dict:
-    """Sinkronisasi produk dari marketplace tanpa menghapus data toko lain."""
     try:
         if platform == "tiktok":
             from tools.tiktok_api import sinkron_produk as _sync_tiktok
@@ -68,7 +61,7 @@ def sinkron_produk(platform: str) -> dict:
                 return {"ok": False, "data": None, "error": msg}
         elif platform in ("shopee_jabar", "shopee_jogja", "shopee"):
             from tools.shopee_api import sinkron_produk_shopee as _sync_shopee
-            ok, msg = _sync_shopee()
+            ok, msg = _sync_shopee(platform=platform)
             if not ok:
                 return {"ok": False, "data": None, "error": msg}
         else:
@@ -81,7 +74,7 @@ def sinkron_produk(platform: str) -> dict:
             jumlah_produk = len(prod_rows)
             jumlah_sku = sku_rows[0] if sku_rows else 0
         else:
-            prod_rows = conn.execute("SELECT COUNT(*) FROM produk WHERE sumber = 'shopee'").fetchone()
+            prod_rows = conn.execute("SELECT COUNT(*) FROM produk WHERE sumber = ?", (platform,)).fetchone()
             jumlah_produk = prod_rows[0] if prod_rows else 0
             jumlah_sku = jumlah_produk
         conn.close()
@@ -91,7 +84,6 @@ def sinkron_produk(platform: str) -> dict:
         return {"ok": False, "data": None, "error": f"Gagal sinkron produk: {e}"}
 
 def daftar_produk(platform: str = "", cari: str = "", halaman: int = 1) -> dict:
-    """Mengambil daftar produk dari database sesuai filter dan paginasi."""
     try:
         limit = 20
         offset = (max(1, halaman) - 1) * limit
@@ -99,8 +91,9 @@ def daftar_produk(platform: str = "", cari: str = "", halaman: int = 1) -> dict:
         
         where_clauses, params = [], []
         if platform:
-            if platform in ("shopee_jabar", "shopee_jogja"):
-                where_clauses.append("sumber = 'shopee'")
+            if platform.startswith("shopee"):
+                where_clauses.append("sumber LIKE ?")
+                params.append("shopee%")
             else:
                 where_clauses.append("sumber = ?")
                 params.append(platform)
@@ -129,82 +122,39 @@ def daftar_produk(platform: str = "", cari: str = "", halaman: int = 1) -> dict:
     except Exception as e:
         return {"ok": False, "data": None, "error": f"Gagal daftar produk: {e}"}
 
-def usulkan_ubah_stok(sku: str, stok_baru: int, platforms: list) -> dict:
-    """
-    Membuat usulan ubah stok untuk SKU tertentu pada satu atau lebih platform.
-    Sesuai docs/API.md:
-    - platforms berisi satu atau lebih dari shopee_jabar, shopee_jogja, tiktok.
-    - Satu usulan dibuat per platform. Platform yang tidak punya SKU itu masuk ke dilewati dengan alasannya.
-    - stok_baru harus bilangan bulat >= 0.
-    Hasil: {usulan: [{platform, tindakan_id, stok_lama, stok_baru}], dilewati: [{platform, alasan}]}
-    """
+def ringkasan_omzet(platform: str, periode: str) -> dict:
     try:
-        if not isinstance(stok_baru, int) or stok_baru < 0:
-            return {"ok": False, "data": None, "error": "Stok baru harus berupa bilangan bulat >= 0."}
-        
-        if not platforms or not isinstance(platforms, list):
-            return {"ok": False, "data": None, "error": "Daftar platform (platforms) tidak boleh kosong."}
-
         conn = _get_conn()
-        
-        # Cek produk di database berdasarkan SKU
-        rows = conn.execute("SELECT sku, sumber, stok FROM produk WHERE sku = ?", (sku,)).fetchall()
+        rows = conn.execute("SELECT * FROM produk WHERE sumber LIKE ? OR sumber = ?", (f"{platform}%", platform)).fetchall()
         conn.close()
         
-        # Mapping sumber db ke platform
-        # Di db: sumber 'tiktok' atau 'shopee' (untuk shopee_jabar & shopee_jogja)
-        existing_platforms = {}
+        total_omzet = 0
+        total_profit = 0
+        jumlah_pesanan = 0
+        
         for r in rows:
-            src = r["sumber"]
-            stk = r["stok"]
-            if src == "tiktok":
-                existing_platforms["tiktok"] = stk
-            elif src == "shopee":
-                existing_platforms["shopee_jabar"] = stk
-                existing_platforms["shopee_jogja"] = stk
-
-        usulan_list = []
-        dilewati_list = []
-
-        conn = _get_conn()
-        for plat in platforms:
-            if plat not in ("shopee_jabar", "shopee_jogja", "tiktok"):
-                dilewati_list.append({"platform": plat, "alasan": f"Platform '{plat}' tidak didukung."})
-                continue
-
-            if plat not in existing_platforms:
-                dilewati_list.append({"platform": plat, "alasan": f"SKU '{sku}' tidak ditemukan di platform {plat}."})
-                continue
-
-            stok_lama = existing_platforms[plat]
+            h_jual = float(r["harga_jual"] or 0)
+            h_modal = float(r["harga_modal"] or 0)
+            terjual = float(r["terjual_7d"] or 0)
+            biaya_iklan = float(r["biaya_iklan_7d"] or 0)
             
-            # Simpan usulan ke riwayat_tindakan dengan status 'menunggu'
-            cursor = conn.cursor()
-            cursor.execute(
-                """INSERT INTO riwayat_tindakan (sku, jenis, nilai_lama, nilai_baru)
-                   VALUES (?, ?, ?, ?)""",
-                (sku, f"ubah_stok_{plat}", str(stok_lama), str(stok_baru))
-            )
-            tindakan_id = cursor.lastrowid
-            conn.commit()
-
-            usulan_list.append({
-                "platform": plat,
-                "tindakan_id": tindakan_id,
-                "stok_lama": stok_lama,
-                "stok_baru": stok_baru
-            })
-
-        conn.close()
-
+            if periode == "hari_ini":
+                terjual = terjual / 7.0
+            elif periode == "bulan_ini":
+                terjual = terjual * 4.3
+                
+            total_omzet += terjual * h_jual
+            total_profit += ((h_jual - h_modal) * terjual) - biaya_iklan
+            jumlah_pesanan += int(terjual)
+            
         return {
             "ok": True,
             "data": {
-                "usulan": usulan_list,
-                "dilewati": dilewati_list
+                "omzet": max(0, total_omzet),
+                "profit": max(0, total_profit),
+                "jumlah_pesanan": max(0, jumlah_pesanan)
             },
             "error": None
         }
     except Exception as e:
-        return {"ok": False, "data": None, "error": f"Gagal usulkan ubah stok: {e}"}
-
+        return {"ok": False, "data": None, "error": f"Gagal ringkasan omzet: {e}"}
