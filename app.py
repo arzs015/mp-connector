@@ -1,10 +1,9 @@
 """
-app.py (Fase 13 - Final UI: Auto-Refresh, Status Sinkron, Multi-Toko)
+app.py (Fase 15 - Final Clean UI)
 """
 import os
 import re
 import streamlit as st
-import streamlit.components.v1 as components
 import pandas as pd
 import sqlite3
 from datetime import datetime
@@ -19,7 +18,6 @@ except Exception:
 from db_setup import init_db, DB_PATH
 from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
 
-# AMANKAN IMPORT (Agar aplikasi tidak crash jika fungsi belum ada)
 try:
     from shopee_oauth import get_shopee_auth_url, proses_oauth_shopee
 except ImportError:
@@ -58,7 +56,7 @@ def get_last_sync(platform: str) -> str:
         return "Belum pernah"
 
 # ==========================================
-# 1. HANDLER OAUTH (Dengan Auto-Close Tab)
+# 1. HANDLER OAUTH (Menampilkan Tombol Kembali)
 # ==========================================
 query_params = st.query_params
 if "code" in query_params:
@@ -75,19 +73,11 @@ if "code" in query_params:
     
     if sukses:
         st.success(pesan)
-        components.html(
-            """
-            <script>
-                if (window.opener) {
-                    window.opener.location.reload();
-                    window.close();
-                } else {
-                    window.location.href = "/";
-                }
-            </script>
-            """,
-            height=0,
-        )
+        st.balloons()
+        st.info("👉 Silakan tutup tab ini, lalu **Refresh (F5)** tab utama aplikasi MP-Connector Anda untuk melihat status terbaru.")
+        
+        if st.button("Kembali ke Dashboard", type="primary", key="btn_kembali_oauth"):
+            st.rerun()
         st.stop()
     else:
         st.error(pesan)
@@ -122,9 +112,9 @@ with tab_pengaturan:
             st.success(f"✅ Terhubung: **{toko_tiktok[0]}**")
             st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('tiktok')}**")
             
-            if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tt", use_container_width=True):
+            if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tiktok_btn", use_container_width=True):
                 if sinkron_produk is None:
-                    st.error("Fungsi sinkron_produk belum ada di tools/tiktok_api.py")
+                    st.error("Fungsi sinkron_produk belum ada.")
                 else:
                     with st.spinner("Menarik data dari TikTok..."):
                         try:
@@ -137,7 +127,7 @@ with tab_pengaturan:
                         except Exception as e:
                             st.error(f"Gagal: {e}")
                             
-            if st.button("Putuskan Koneksi TikTok", key="putus_tt", use_container_width=True):
+            if st.button("Putuskan Koneksi TikTok", key="disconnect_tiktok_btn", use_container_width=True):
                 hapus_toko_terhubung("tiktok")
                 st.session_state.clear()
                 st.rerun()
@@ -154,32 +144,34 @@ with tab_pengaturan:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
             st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('shopee')}**")
             
-                        # Tombol Sinkron TikTok
-                        # Tombol Sinkron TikTok
-            if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tt", use_container_width=True):
-                with st.spinner("Menarik data dari TikTok..."):
-                    try:
-                        ok, msg = sinkron_produk() # Kini hanya 2 nilai
-                        if ok: 
-                            st.success(msg)
-                            st.rerun()
-                        else: 
-                            st.error(msg)
-                    except Exception as e:
-                        st.error(f"Error: {e}")
-
-            # Tombol Sinkron Shopee
-            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
-                with st.spinner("Menarik data dari Shopee..."):
-                    try:
-                        ok, msg = sinkron_produk_shopee() # Kini hanya 2 nilai
-                        if ok: 
-                            st.success(msg)
-                            st.rerun()
-                        else: 
-                            st.error(msg)
-                    except Exception as e:
-                        st.error(f"Error: {e}")
+            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_shopee_btn", use_container_width=True):
+                if sinkron_produk_shopee is None:
+                    st.error("Fungsi sinkron_produk_shopee belum ada.")
+                else:
+                    with st.spinner("Menarik data dari Shopee..."):
+                        try:
+                            ok, msg = sinkron_produk_shopee()
+                            if ok: 
+                                st.success(msg)
+                                st.rerun()
+                            else: 
+                                st.error(msg)
+                        except Exception as e:
+                            st.error(f"Gagal: {e}")
+            
+            if st.button("Putuskan Koneksi Shopee", key="disconnect_shopee_btn", use_container_width=True):
+                hapus_toko_terhubung("shopee")
+                st.session_state.clear()
+                st.rerun()
+        else:
+            if get_shopee_auth_url is None:
+                st.error("Modul shopee_oauth tidak ditemukan.")
+            else:
+                try:
+                    auth_url_shopee = get_shopee_auth_url()
+                    st.markdown(f'<a href="{auth_url_shopee}" target="_blank"><button style="background-color:#ee4d2d; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan Shopee</button></a>', unsafe_allow_html=True)
+                except Exception as e:
+                    st.error(f"Gagal memuat tombol Shopee: {e}")
 
     st.divider()
     st.write("**Manual Otorisasi (Jika browser tidak kembali otomatis):**")
@@ -191,7 +183,7 @@ with tab_pengaturan:
     with col_input2:
         url_manual = st.text_input("URL (?code=...):", type="password")
         
-    if st.button("Proses URL"):
+    if st.button("Proses URL", key="btn_proses_url_manual"):
         if "code=" in url_manual:
             code_val = url_manual.split("code=")[1].split("&")[0]
             shop_id_val = url_manual.split("shop_id=")[1].split("&")[0] if "shop_id=" in url_manual else "0"
@@ -239,7 +231,7 @@ with tab_dashboard:
             nama_toko = [p[1][0] for p in pilihan_toko if p[0] == platform_aktif][0]
             st.success(f"✅ Menganalisis:\n**{nama_toko}** ({platform_aktif})")
             
-            if st.button("🔄 Reset Database", use_container_width=True):
+            if st.button("🔄 Reset Database", key="btn_reset_db_sidebar", use_container_width=True):
                 if os.path.exists(DB_PATH): 
                     os.remove(DB_PATH)
                 init_db()
@@ -286,7 +278,7 @@ with tab_dashboard:
         if "hasil_eksekusi" not in st.session_state: st.session_state.hasil_eksekusi = ""
 
         if st.session_state.stage == "idle":
-            if st.button("▶️ Mulai Analisis Toko", type="primary", use_container_width=True):
+            if st.button("▶️ Mulai Analisis Toko", key="btn_analisis", type="primary", use_container_width=True):
                 with st.spinner(f"Menganalisis data {platform_aktif}..."):
                     ok, hasil = run_diagnosis(platform=platform_aktif) 
                 if ok: 
@@ -299,7 +291,7 @@ with tab_dashboard:
         elif st.session_state.stage == "diagnosis":
             st.subheader("Tahap 1 — Diagnosis")
             st.markdown(st.session_state.diagnosis)
-            if st.button("📝 Buat Usulan Tindakan", type="primary", use_container_width=True):
+            if st.button("📝 Buat Usulan Tindakan", key="btn_buat_usulan", type="primary", use_container_width=True):
                 with st.spinner("Menyusun usulan..."):
                     ok, hasil = run_usulan(st.session_state.diagnosis)
                 if ok: 
@@ -328,14 +320,14 @@ with tab_dashboard:
             
             for idx, usulan_teks in enumerate(daftar_usulan):
                 judul_singkat = usulan_teks.split('\n')[0] 
-                if st.checkbox(judul_singkat, value=True, key=f"cek_{idx}"):
+                if st.checkbox(judul_singkat, value=True, key=f"cb_usulan_{idx}"):
                     usulan_terpilih.append(usulan_teks)
                 st.info(usulan_teks)
 
             st.divider()
             col1, col2 = st.columns(2)
             with col1:
-                if st.button("✅ Setujui yang Dicentang", type="primary", use_container_width=True):
+                if st.button("✅ Setujui yang Dicentang", key="btn_setujui_usulan", type="primary", use_container_width=True):
                     if not usulan_terpilih:
                         st.error("Pilih minimal satu usulan.")
                     else:
@@ -349,7 +341,7 @@ with tab_dashboard:
                         else: 
                             st.error(f"Gagal: {hasil}")
             with col2:
-                if st.button("❌ Tolak Semua Usulan", use_container_width=True):
+                if st.button("❌ Tolak Semua Usulan", key="btn_tolak_usulan", use_container_width=True):
                     st.session_state.stage = "idle"
                     st.rerun()
 
@@ -360,7 +352,7 @@ with tab_dashboard:
             
             col1, col2 = st.columns(2)
             with col1:
-                if st.button("🚀 Eksekusi Sekarang", type="primary", use_container_width=True):
+                if st.button("🚀 Eksekusi Sekarang", key="btn_eksekusi", type="primary", use_container_width=True):
                     with st.spinner("Mengeksekusi..."):
                         ok, hasil = run_eksekusi(st.session_state.payload_rencana)
                     if ok: 
@@ -370,7 +362,7 @@ with tab_dashboard:
                     else: 
                         st.error(f"Gagal: {hasil}")
             with col2:
-                if st.button("❌ Batalkan Eksekusi", use_container_width=True):
+                if st.button("❌ Batalkan Eksekusi", key="btn_batal_eksekusi", use_container_width=True):
                     st.session_state.stage = "idle"
                     st.rerun()
 
@@ -394,6 +386,6 @@ with tab_dashboard:
             else:
                 st.info("Belum ada tindakan yang tercatat.")
 
-            if st.button("🔄 Mulai Analisis Baru", type="primary", use_container_width=True):
+            if st.button("🔄 Mulai Analisis Baru", key="btn_mulai_baru", type="primary", use_container_width=True):
                 st.session_state.stage = "idle"
                 st.rerun()
