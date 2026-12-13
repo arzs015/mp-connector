@@ -1,391 +1,131 @@
 """
-app.py (Fase 15 - Final Clean UI)
+tools/db_actions.py (Anti-None Version)
 """
-import os
-import re
-import streamlit as st
-import pandas as pd
 import sqlite3
-from datetime import datetime
+import os
+from typing import Dict, List
+from crewai.tools import tool
+from db_setup import DB_PATH
 
-# Jembatan Secrets Streamlit Cloud
-try:
-    for key, value in st.secrets.items():
-        os.environ[key] = str(value)
-except Exception:
-    pass
+def _get_conn():
+    return sqlite3.connect(DB_PATH)
 
-from db_setup import init_db, DB_PATH
-from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
+# FUNGSI PELINDUNG AGAR TIDAK ERROR SAAT DATA NONE
+def _safe_float(val):
+    return float(val) if val is not None else 0.0
 
-try:
-    from shopee_oauth import get_shopee_auth_url, proses_oauth_shopee
-except ImportError:
-    get_shopee_auth_url = None
-    proses_oauth_shopee = None
+def _safe_int(val):
+    return int(val) if val is not None else 0
 
-try:
-    from tools.shopee_api import sinkron_produk_shopee
-except ImportError:
-    sinkron_produk_shopee = None
+def _baca_semua_produk() -> List[Dict]:
+    conn = _get_conn()
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM produk")
+    rows = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return rows
 
-try:
-    from tools.tiktok_api import sinkron_produk
-except ImportError:
-    sinkron_produk = None
+def _hitung_metrik(row: Dict) -> Dict[str, float]:
+    harga = _safe_float(row.get("harga_jual"))
+    modal = _safe_float(row.get("harga_modal"))
+    stok = _safe_int(row.get("stok"))
+    laku7 = _safe_int(row.get("terjual_7d"))
+    laku30 = _safe_int(row.get("terjual_30d"))
+    iklan = _safe_float(row.get("biaya_iklan_7d"))
+    konversi = _safe_float(row.get("konversi_7d"))
 
-from crew_runner import run_diagnosis, run_usulan, run_rencana, run_eksekusi
+    margin = harga - modal
+    velocity = laku30 / 30 if laku30 > 0 else 0
+    hari_habis = (stok / velocity) if velocity > 0 else 999
+    acos = (iklan / (laku7 * harga) * 100) if laku7 > 0 and harga > 0 else 999
 
-init_db()
-st.set_page_config(page_title="MP-Connector", page_icon="🛒", layout="wide", initial_sidebar_state="expanded")
+    return {
+        "margin_rp": margin, "margin_persen": (margin / harga * 100) if harga > 0 else 0,
+        "velocity": velocity, "hari_habis": hari_habis, "acos": acos,
+    }
 
-# ==========================================
-# FUNGSI BANTU: CEK WAKTU SINKRON TERAKHIR
-# ==========================================
-def get_last_sync(platform: str) -> str:
+@tool("Baca Data Toko")
+def baca_data_toko(keterangan: str = "semua") -> str:
+    """Baca seluruh data produk dari database."""
     try:
-        conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT MAX(diperbarui) FROM produk WHERE sumber = ?", (platform,))
-        row = cursor.fetchone()
-        conn.close()
-        if row and row[0]:
-            return str(row[0])[:16]
-        return "Belum pernah"
-    except:
-        return "Belum pernah"
+        rows = _baca_semua_produk()
+    except Exception as exc:
+        return f"Gagal baca database: {exc}"
+    if not rows: return "Database kosong."
 
-# ==========================================
-# 1. HANDLER OAUTH (Menampilkan Tombol Kembali)
-# ==========================================
-query_params = st.query_params
-if "code" in query_params:
-    auth_code = query_params["code"]
-    shop_id = query_params.get("shop_id", "")
+    lines = ["DATA MARKETPLACE (Database)", ""]
+    header = f"{'SKU':<10} {'Produk':<22} {'Stok':>5} {'7d':>4} {'Iklan':>8} {'Konv%':>6}"
+    lines.append(header)
+    lines.append("-" * len(header))
     
-    with st.spinner("Memproses otorisasi dari Marketplace..."):
-        if shop_id and shop_id.isdigit() and proses_oauth_shopee:
-            sukses, pesan = proses_oauth_shopee(auth_code, shop_id)
-        else:
-            sukses, pesan = proses_oauth_tiktok(auth_code)
-            
-    st.query_params.clear()
-    
-    if sukses:
-        st.success(pesan)
-        st.balloons()
-        st.info("👉 Silakan tutup tab ini, lalu **Refresh (F5)** tab utama aplikasi MP-Connector Anda untuk melihat status terbaru.")
+    for r in rows:
+        # Gunakan _safe_int / _safe_float agar tidak crash jika None
+        nama = str(r.get('nama_produk', 'Tanpa Nama'))[:21]
+        lines.append(
+            f"{r.get('sku', '-'):<10} {nama:<22} {_safe_int(r.get('stok')):>5} "
+            f"{_safe_int(r.get('terjual_7d')):>4} {_safe_int(r.get('biaya_iklan_7d')):>8,} "
+            f"{_safe_float(r.get('konversi_7d')):>5.1f}%"
+        )
+    return "\n".join(lines)
+
+@tool("Hitung Metrik SKU")
+def hitung_metrik_sku(sku: str) -> str:
+    """Hitung metrik mendalam untuk satu SKU dari database."""
+    try:
+        rows = _baca_semua_produk()
+        row = next((r for r in rows if r["sku"] == sku), None)
+        if not row: return f"SKU '{sku}' tidak ditemukan."
         
-        if st.button("Kembali ke Dashboard", type="primary", key="btn_kembali_oauth"):
-            st.rerun()
-        st.stop()
-    else:
-        st.error(pesan)
+        m = _hitung_metrik(row)
+        return f"METRIK {sku} — {row.get('nama_produk')}\nMargin: Rp{m['margin_rp']:,} ({m['margin_persen']:.1f}%)\nStok: {_safe_int(row.get('stok'))} unit\nHabis dalam: {m['hari_habis']:.1f} hari\nACOS: {m['acos']:.1f}%"
+    except Exception as exc:
+        return f"Gagal: {exc}"
 
-# ==========================================
-# 2. AMBIL STATUS KONEKSI DATABASE
-# ==========================================
-toko_tiktok = ambil_toko_terhubung("tiktok")
-toko_shopee = ambil_toko_terhubung("shopee")
-
-# ==========================================
-# 3. HEADER & TAB MENU
-# ==========================================
-st.title("🛒 MP-Connector Dashboard")
-st.markdown("Agen AI cerdas — dengan persetujuan manusia di setiap langkah.")
-
-tab_dashboard, tab_pengaturan = st.tabs(["📊 Dashboard Analisis", "🔗 Hubungkan Toko"])
-
-# ==========================================
-# TAB 1: PENGATURAN TOKO
-# ==========================================
-with tab_pengaturan:
-    st.subheader("Hubungkan Toko Anda")
-    st.write("Hubungkan platform marketplace Anda agar AI dapat menganalisis data toko secara *real-time*.")
+@tool("Baca Riwayat Tindakan SKU")
+def baca_riwayat_sku(sku: str) -> str:
+    """Melihat riwayat tindakan (memori) untuk SKU tertentu."""
+    conn = _get_conn()
+    cursor = conn.cursor()
+    cursor.execute("SELECT waktu, jenis, nilai_lama, nilai_baru FROM riwayat_tindakan WHERE sku = ? ORDER BY id DESC LIMIT 5", (sku,))
+    rows = cursor.fetchall()
+    conn.close()
     
-    col1, col2 = st.columns(2)
+    if not rows:
+        return f"Belum ada riwayat tindakan untuk {sku}."
     
-    # KOLOM TIKTOK
-    with col1:
-        st.markdown("### 🎵 TikTok Shop")
-        if toko_tiktok:
-            st.success(f"✅ Terhubung: **{toko_tiktok[0]}**")
-            st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('tiktok')}**")
-            
-            if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tiktok_btn", use_container_width=True):
-                if sinkron_produk is None:
-                    st.error("Fungsi sinkron_produk belum ada.")
-                else:
-                    with st.spinner("Menarik data dari TikTok..."):
-                        try:
-                            ok, msg = sinkron_produk()
-                            if ok: 
-                                st.success(msg)
-                                st.rerun()
-                            else: 
-                                st.error(msg)
-                        except Exception as e:
-                            st.error(f"Gagal: {e}")
-                            
-            if st.button("Putuskan Koneksi TikTok", key="disconnect_tiktok_btn", use_container_width=True):
-                hapus_toko_terhubung("tiktok")
-                st.session_state.clear()
-                st.rerun()
-        else:
-            service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID")
-            redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"
-            auth_url_tiktok = f"https://services.tiktokshop.com/open/authorize?service_id={service_id}&redirect_uri={redirect_uri}"
-            st.markdown(f'<a href="{auth_url_tiktok}" target="_blank"><button style="background-color:#ff0050; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan TikTok</button></a>', unsafe_allow_html=True)
+    lines = [f"RIWAYAT TINDAKAN {sku} (5 terakhir):"]
+    for r in rows:
+        lines.append(f"- {r[0]}: {r[1]} diubah dari {r[2]} ke {r[3]}")
+    return "\n".join(lines)
 
-    # KOLOM SHOPEE
-    with col2:
-        st.markdown("### 🛍️ Shopee")
-        if toko_shopee:
-            st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
-            st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('shopee')}**")
-            
-            if st.button("🔄 Sinkron Produk dari Shopee", key="sync_shopee_btn", use_container_width=True):
-                if sinkron_produk_shopee is None:
-                    st.error("Fungsi sinkron_produk_shopee belum ada.")
-                else:
-                    with st.spinner("Menarik data dari Shopee..."):
-                        try:
-                            ok, msg = sinkron_produk_shopee()
-                            if ok: 
-                                st.success(msg)
-                                st.rerun()
-                            else: 
-                                st.error(msg)
-                        except Exception as e:
-                            st.error(f"Gagal: {e}")
-            
-            if st.button("Putuskan Koneksi Shopee", key="disconnect_shopee_btn", use_container_width=True):
-                hapus_toko_terhubung("shopee")
-                st.session_state.clear()
-                st.rerun()
-        else:
-            if get_shopee_auth_url is None:
-                st.error("Modul shopee_oauth tidak ditemukan.")
-            else:
-                try:
-                    auth_url_shopee = get_shopee_auth_url()
-                    st.markdown(f'<a href="{auth_url_shopee}" target="_blank"><button style="background-color:#ee4d2d; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan Shopee</button></a>', unsafe_allow_html=True)
-                except Exception as e:
-                    st.error(f"Gagal memuat tombol Shopee: {e}")
+@tool("Jalankan Tindakan Database")
+def jalankan_tindakan(sku: str, jenis: str, nilai_baru: str) -> str:
+    """Jalankan tindakan, ubah data produk, dan simpan ke riwayat (memori)."""
+    conn = _get_conn()
+    cursor = conn.cursor()
 
-    st.divider()
-    st.write("**Manual Otorisasi (Jika browser tidak kembali otomatis):**")
-    st.write("Salin URL dari address bar browser Anda setelah login, lalu tempel di bawah ini:")
+    field_map = {"stok": "stok", "harga": "harga_jual", "iklan": "biaya_iklan_7d"}
+    if jenis.lower() not in field_map:
+        conn.close(); return f"Jenis '{jenis}' tidak valid."
     
-    col_input1, col_input2 = st.columns([1, 3])
-    with col_input1:
-        platform_pilihan = st.selectbox("Platform:", ["TikTok", "Shopee"])
-    with col_input2:
-        url_manual = st.text_input("URL (?code=...):", type="password")
+    field = field_map[jenis.lower()]
+
+    try:
+        cursor.execute(f"SELECT {field} FROM produk WHERE sku = ?", (sku,))
+        res = cursor.fetchone()
+        if not res:
+            conn.close(); return f"SKU {sku} tidak ditemukan."
         
-    if st.button("Proses URL", key="btn_proses_url_manual"):
-        if "code=" in url_manual:
-            code_val = url_manual.split("code=")[1].split("&")[0]
-            shop_id_val = url_manual.split("shop_id=")[1].split("&")[0] if "shop_id=" in url_manual else "0"
-            with st.spinner("Memproses..."):
-                if platform_pilihan == "Shopee" and proses_oauth_shopee:
-                    ok, msg = proses_oauth_shopee(code_val, shop_id_val)
-                else:
-                    ok, msg = proses_oauth_tiktok(code_val)
-                if ok: 
-                    st.success(msg)
-                    st.session_state.clear()
-                    st.rerun()
-                else: 
-                    st.error(msg)
+        nilai_lama = res[0]
+        if str(nilai_lama) == str(nilai_baru):
+            conn.close(); return f"SKU {sku} TIDAK BERUBAH. Dibatalkan."
 
-# ==========================================
-# TAB 2: DASHBOARD ANALISIS UTAMA
-# ==========================================
-with tab_dashboard:
-    if not toko_tiktok and not toko_shopee:
-        st.info("👈 Silakan buka tab **'🔗 Hubungkan Toko'** terlebih dahulu untuk menyambungkan akun toko Anda.")
-    else:
-        pilihan_toko = []
-        if toko_tiktok: 
-            pilihan_toko.append(("TikTok", toko_tiktok))
-        if toko_shopee: 
-            pilihan_toko.append(("Shopee", toko_shopee))
+        cursor.execute(f"UPDATE produk SET {field} = ? WHERE sku = ?", (nilai_baru, sku))
+        cursor.execute("INSERT INTO riwayat_tindakan (sku, jenis, nilai_lama, nilai_baru) VALUES (?, ?, ?, ?)",
+                       (sku, jenis, str(nilai_lama), str(nilai_baru)))
         
-        with st.sidebar:
-            st.header("Pengaturan Aktif")
-            
-            def reset_state_on_change():
-                st.session_state.stage = "idle"
-                st.session_state.diagnosis = ""
-                st.session_state.usulan = ""
-                st.session_state.payload_rencana = ""
-                st.session_state.hasil_eksekusi = ""
-
-            platform_aktif = st.radio(
-                "Pilih Toko yang Dianalisis:", 
-                [p[0] for p in pilihan_toko],
-                on_change=reset_state_on_change
-            )
-            
-            nama_toko = [p[1][0] for p in pilihan_toko if p[0] == platform_aktif][0]
-            st.success(f"✅ Menganalisis:\n**{nama_toko}** ({platform_aktif})")
-            
-            if st.button("🔄 Reset Database", key="btn_reset_db_sidebar", use_container_width=True):
-                if os.path.exists(DB_PATH): 
-                    os.remove(DB_PATH)
-                init_db()
-                st.session_state.clear()
-                st.rerun()
-
-        st.markdown(f"Agen AI terhubung dengan **{nama_toko}** — dengan persetujuan manusia di setiap langkah.")
-
-        # --- METRIK ATAS ---
-        try:
-            conn = sqlite3.connect(DB_PATH)
-            df_awal = pd.read_sql_query("SELECT * FROM produk", conn)
-            conn.close()
-
-            if not df_awal.empty:
-                df_awal['harga_jual'] = pd.to_numeric(df_awal['harga_jual'], errors='coerce').fillna(0)
-                df_awal['harga_modal'] = pd.to_numeric(df_awal['harga_modal'], errors='coerce').fillna(0)
-                df_awal['terjual_7d'] = pd.to_numeric(df_awal['terjual_7d'], errors='coerce').fillna(0)
-                df_awal['biaya_iklan_7d'] = pd.to_numeric(df_awal['biaya_iklan_7d'], errors='coerce').fillna(0)
-                df_awal['stok'] = pd.to_numeric(df_awal['stok'], errors='coerce').fillna(0)
-                df_awal['terjual_30d'] = pd.to_numeric(df_awal['terjual_30d'], errors='coerce').fillna(0)
-
-                total_omzet = (df_awal["terjual_7d"] * df_awal["harga_jual"]).sum()
-                total_profit = ((df_awal["harga_jual"] - df_awal["harga_modal"]) * df_awal["terjual_7d"] - df_awal["biaya_iklan_7d"]).sum()
-                sku_kritis = len(df_awal[df_awal["stok"] < 10])
-                sku_mati = len(df_awal[(df_awal["stok"] > 20) & (df_awal["terjual_30d"] < 5)])
-                
-                col1, col2, col3, col4 = st.columns(4)
-                col1.metric("Total Omzet (7 Hari)", f"Rp {total_omzet:,.0f}".replace(",", "."))
-                col2.metric("Total Profit (7 Hari)", f"Rp {total_profit:,.0f}".replace(",", "."))
-                col3.metric("SKU Stok Kritis (<10)", sku_kritis, delta="-Bahaya" if sku_kritis > 0 else "Aman", delta_color="inverse")
-                col4.metric("SKU Stok Mati (>20)", sku_mati, delta="-Rugi" if sku_mati > 0 else "Aman", delta_color="inverse")
-            else:
-                st.info("Database kosong. Silakan sinkron produk di tab Pengaturan.")
-        except Exception as e:
-            st.warning(f"Menunggu data produk... {e}")
-
-        st.divider()
-
-        if "stage" not in st.session_state: st.session_state.stage = "idle"
-        if "diagnosis" not in st.session_state: st.session_state.diagnosis = ""
-        if "usulan" not in st.session_state: st.session_state.usulan = ""
-        if "payload_rencana" not in st.session_state: st.session_state.payload_rencana = ""
-        if "hasil_eksekusi" not in st.session_state: st.session_state.hasil_eksekusi = ""
-
-        if st.session_state.stage == "idle":
-            if st.button("▶️ Mulai Analisis Toko", key="btn_analisis", type="primary", use_container_width=True):
-                with st.spinner(f"Menganalisis data {platform_aktif}..."):
-                    ok, hasil = run_diagnosis(platform=platform_aktif) 
-                if ok: 
-                    st.session_state.diagnosis = hasil
-                    st.session_state.stage = "diagnosis"
-                    st.rerun()
-                else: 
-                    st.error(f"Gagal: {hasil}")
-
-        elif st.session_state.stage == "diagnosis":
-            st.subheader("Tahap 1 — Diagnosis")
-            st.markdown(st.session_state.diagnosis)
-            if st.button("📝 Buat Usulan Tindakan", key="btn_buat_usulan", type="primary", use_container_width=True):
-                with st.spinner("Menyusun usulan..."):
-                    ok, hasil = run_usulan(st.session_state.diagnosis)
-                if ok: 
-                    st.session_state.usulan = hasil
-                    st.session_state.stage = "usulan"
-                    st.rerun()
-                else: 
-                    st.error(f"Gagal: {hasil}")
-
-        elif st.session_state.stage == "usulan":
-            st.subheader("Tahap 2 — Usulan (GATE #1)")
-            
-            def parse_usulan(teks):
-                pattern = r'(?m)^\s*\d+\.\s+.*'
-                matches = list(re.finditer(pattern, teks))
-                if not matches: return [teks]
-                usulan_list = []
-                for i in range(len(matches)):
-                    start = matches[i].start()
-                    end = matches[i+1].start() if i+1 < len(matches) else len(teks)
-                    usulan_list.append(teks[start:end].strip())
-                return usulan_list
-
-            daftar_usulan = parse_usulan(st.session_state.usulan)
-            usulan_terpilih = []
-            
-            for idx, usulan_teks in enumerate(daftar_usulan):
-                judul_singkat = usulan_teks.split('\n')[0] 
-                if st.checkbox(judul_singkat, value=True, key=f"cb_usulan_{idx}"):
-                    usulan_terpilih.append(usulan_teks)
-                st.info(usulan_teks)
-
-            st.divider()
-            col1, col2 = st.columns(2)
-            with col1:
-                if st.button("✅ Setujui yang Dicentang", key="btn_setujui_usulan", type="primary", use_container_width=True):
-                    if not usulan_terpilih:
-                        st.error("Pilih minimal satu usulan.")
-                    else:
-                        teks_terpilih = "\n\n".join(usulan_terpilih)
-                        with st.spinner("Menyusun payload JSON..."):
-                            ok, hasil = run_rencana(teks_terpilih)
-                        if ok: 
-                            st.session_state.payload_rencana = hasil
-                            st.session_state.stage = "rencana"
-                            st.rerun()
-                        else: 
-                            st.error(f"Gagal: {hasil}")
-            with col2:
-                if st.button("❌ Tolak Semua Usulan", key="btn_tolak_usulan", use_container_width=True):
-                    st.session_state.stage = "idle"
-                    st.rerun()
-
-        elif st.session_state.stage == "rencana":
-            st.subheader("Tahap 3 — Rencana (GATE #2)")
-            st.markdown("Payload JSON yang disetujui:")
-            st.code(st.session_state.payload_rencana, language="json")
-            
-            col1, col2 = st.columns(2)
-            with col1:
-                if st.button("🚀 Eksekusi Sekarang", key="btn_eksekusi", type="primary", use_container_width=True):
-                    with st.spinner("Mengeksekusi..."):
-                        ok, hasil = run_eksekusi(st.session_state.payload_rencana)
-                    if ok: 
-                        st.session_state.hasil_eksekusi = hasil
-                        st.session_state.stage = "selesai"
-                        st.rerun()
-                    else: 
-                        st.error(f"Gagal: {hasil}")
-            with col2:
-                if st.button("❌ Batalkan Eksekusi", key="btn_batal_eksekusi", use_container_width=True):
-                    st.session_state.stage = "idle"
-                    st.rerun()
-
-        elif st.session_state.stage == "selesai":
-            st.subheader("Tahap 4 — Selesai")
-            st.success("Database telah diperbarui dan memori agen tersimpan.")
-            st.markdown(st.session_state.hasil_eksekusi)
-            st.divider()
-            
-            conn = sqlite3.connect(DB_PATH)
-            df = pd.read_sql_query("SELECT sku, nama_produk, stok, harga_jual FROM produk LIMIT 20", conn)
-            st.markdown("### 📊 Sampel Data Toko Terkini")
-            st.dataframe(df, use_container_width=True, hide_index=True)
-
-            df_log = pd.read_sql_query("SELECT waktu, sku, jenis, nilai_lama, nilai_baru FROM riwayat_tindakan ORDER BY id DESC LIMIT 10", conn)
-            conn.close()
-            
-            st.markdown("### 🧠 Memori Agen (10 Tindakan Terakhir)")
-            if not df_log.empty:
-                st.dataframe(df_log, use_container_width=True, hide_index=True)
-            else:
-                st.info("Belum ada tindakan yang tercatat.")
-
-            if st.button("🔄 Mulai Analisis Baru", key="btn_mulai_baru", type="primary", use_container_width=True):
-                st.session_state.stage = "idle"
-                st.rerun()
+        conn.commit(); conn.close()
+        return f"OK {sku}: {jenis} diubah dari {nilai_lama} -> {nilai_baru}."
+    except Exception as exc:
+        conn.close(); return f"Error: {exc}"

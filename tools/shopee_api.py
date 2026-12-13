@@ -32,7 +32,6 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
     shop_id = int(row[1]) if str(row[1]).isdigit() else row[1]
     
     try:
-        # LANGKAH 1: Ambil Daftar ID Produk
         path1 = "/api/v2/product/get_item_list"
         timestamp1, sign1 = _generate_sign(path1, partner_id, partner_key, access_token, str(shop_id))
         url1 = f"https://partner.shopeemobile.com{path1}?partner_id={partner_id}&timestamp={timestamp1}&access_token={access_token}&shop_id={shop_id}&sign={sign1}&offset=0&page_size=50&item_status=NORMAL"
@@ -52,7 +51,6 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
         item_ids = [str(item["item_id"]) for item in items]
         item_ids_str = ",".join(item_ids)
 
-        # LANGKAH 2: Ambil Detail Produk
         path2 = "/api/v2/product/get_item_base_info"
         timestamp2, sign2 = _generate_sign(path2, partner_id, partner_key, access_token, str(shop_id))
         url2 = f"https://partner.shopeemobile.com{path2}?partner_id={partner_id}&timestamp={timestamp2}&access_token={access_token}&shop_id={shop_id}&sign={sign2}&item_id_list={item_ids_str}"
@@ -69,7 +67,6 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
             conn.close()
             return False, "Gagal: Detail produk kosong dari Shopee."
 
-        # PENTING: Hapus data lama HANYA JIKA data baru sudah berhasil ditarik sepenuhnya
         cursor.execute("DELETE FROM produk")
         conn.commit()
         
@@ -85,9 +82,13 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
             stok_raw = item.get("stock_info_v2", {}).get("seller_stock", [{}])[0].get("stock", 0) if item.get("stock_info_v2") else 0
             stok = int(stok_raw) if stok_raw else 0
 
+            # Masukkan nilai 0 untuk kolom yang tidak disediakan Shopee
             cursor.execute("""
-                INSERT INTO produk (sku, nama_produk, harga_jual, stok, sumber, diperbarui)
-                VALUES (?, ?, ?, ?, 'shopee', ?)
+                INSERT INTO produk (
+                    sku, nama_produk, kategori, harga_jual, harga_modal, stok, 
+                    terjual_7d, terjual_30d, biaya_iklan_7d, klik_7d, konversi_7d, rating, 
+                    sumber, diperbarui
+                ) VALUES (?, ?, '-', ?, 0, ?, 0, 0, 0, 0, 0, 0, 'shopee', ?)
             """, (item_id, nama, harga_jual, stok, now))
             count += 1
             
