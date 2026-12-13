@@ -75,6 +75,34 @@ if __name__ == "__main__":
     unittest.main()
 
 
+    def test_ambil_kredensial_shopee_refresh(self):
+        # Masukkan kredensial Shopee dengan expired di masa lalu (< 30 menit)
+        conn = sqlite3.connect(DB_PATH)
+        conn.execute(
+            """INSERT INTO toko_terhubung (platform, shop_name, shop_id, access_token, refresh_token, access_expire_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            ("shopee", "Shopee Store", "12345", "old_access", "old_refresh", int(time.time()) - 100)
+        )
+        conn.commit()
+        conn.close()
+
+        # Mock request refresh token agar tidak memanggil internet sungguhan
+        import unittest.mock
+        with unittest.mock.patch("shopee_oauth.requests.post") as mock_post:
+            mock_resp = unittest.mock.MagicMock()
+            mock_resp.json.return_value = {
+                "access_token": "new_shopee_access",
+                "refresh_token": "new_shopee_refresh",
+                "expire_in": 14400,
+                "shop_id": 12345
+            }
+            mock_post.return_value = mock_resp
+
+            from shopee_oauth import ambil_kredensial_shopee
+            k = ambil_kredensial_shopee("shopee")
+            self.assertEqual(k["access_token"], "new_shopee_access")
+            self.assertEqual(k["refresh_token"], "new_shopee_refresh")
+
     def test_usulkan_ubah_stok(self):
         res = services.usulkan_ubah_stok("SKU-TEST-1", 25, ["tiktok", "shopee_jabar", "invalid_plat"])
         self.assertTrue(res["ok"])

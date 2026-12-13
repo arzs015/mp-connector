@@ -85,6 +85,7 @@ def init_db():
     return is_new
 
 
+
 def isi_data_dummy():
     """Opsional: isi data demo (hanya untuk uji coba tanpa API)."""
     conn = sqlite3.connect(DB_PATH)
