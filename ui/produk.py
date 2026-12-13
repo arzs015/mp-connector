@@ -1,5 +1,5 @@
 """
-ui/produk.py - Halaman Produk (Daftar, cari, filter per toko) menggunakan services/ backend.
+ui/produk.py - Halaman Produk (Daftar, cari, filter aktif/tidak aktif & platform) menggunakan services/ backend.
 """
 import streamlit as st
 import pandas as pd
@@ -7,7 +7,7 @@ from services import daftar_toko, daftar_produk
 
 def render():
     st.title("📦 Daftar & Manajemen Produk")
-    st.write("Cari dan filter produk dari berbagai platform toko Anda.")
+    st.write("Cari dan filter produk dari toko yang aktif maupun belum terhubung.")
 
     res_toko = daftar_toko()
     if not res_toko["ok"]:
@@ -15,28 +15,46 @@ def render():
         return
 
     toko_list = res_toko["data"]
-    platform_options = {t["nama_toko"]: t["platform"] for t in toko_list}
+    
+    # Filter status koneksi (Aktif / Tidak Aktif) di sidebar atau atas
+    st.sidebar.markdown("### 🔍 Filter Toko & Status")
+    status_filter = st.sidebar.radio("Status Toko:", ["Semua Toko", "Hanya Toko Aktif (Terhubung)", "Hanya Toko Belum Terhubung"], key="filter_status_toko")
+    
+    filtered_toko = []
+    for t in toko_list:
+        if status_filter == "Hanya Toko Aktif (Terhubung)" and not t["terhubung"]:
+            continue
+        if status_filter == "Hanya Toko Belum Terhubung" and t["terhubung"]:
+            continue
+        filtered_toko.append(t)
+
+    platform_options = {f"{t['nama_toko']} ({'🟢 Aktif' if t['terhubung'] else '🔴 Belum Terhubung'})": t["platform"] for t in filtered_toko}
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        pilihan_nama_toko = st.selectbox("Pilih Toko:", list(platform_options.keys()))
-        platform_aktif = platform_options[pilihan_nama_toko]
+        selected_display_names = st.multiselect("Pilih Toko Target:", list(platform_options.keys()), default=list(platform_options.keys()))
+        selected_platforms = [platform_options[name] for name in selected_display_names]
     with col2:
         cari_keyword = st.text_input("Cari Produk / SKU:", placeholder="Ketik nama atau SKU...")
 
-    res_prod = daftar_produk(platform=platform_aktif, cari=cari_keyword)
-    if not res_prod["ok"]:
-        st.error(f"Gagal memuat produk: {res_prod['error']}")
-        return
+    all_items = []
+    total_count = 0
 
-    data_prod = res_prod["data"]
-    items = data_prod["item"]
-    total = data_prod["total"]
+    target_platforms = selected_platforms if selected_platforms else [t["platform"] for t in toko_list]
+    for plat in target_platforms:
+        res_prod = daftar_produk(platform=plat, cari=cari_keyword)
+        if res_prod["ok"]:
+            d = res_prod["data"]
+            for item in d["item"]:
+                item["toko"] = plat
+                all_items.append(item)
+            total_count += d["total"]
 
-    st.markdown(f"Ditemukan **{total}** produk untuk toko **{pilihan_nama_toko}**.")
+    st.markdown(f"Ditemukan total **{len(all_items)}** produk dari toko yang dipilih.")
 
-    if items:
-        df = pd.DataFrame(items)
-        st.dataframe(df, use_container_width=True, hide_index=True)
+    if all_items:
+        df = pd.DataFrame(all_items)
+        st.dataframe(df, width="stretch", hide_index=True)
     else:
-        st.info("Tidak ada produk yang ditemukan.")
+        st.info("Tidak ada produk yang ditemukan untuk filter tersebut.")
+

@@ -24,10 +24,26 @@ def daftar_toko() -> dict:
         connected_map = {row["platform"]: row["shop_name"] for row in rows}
         data = []
         for plat, default_name in platforms_def:
+            is_connected = plat in connected_map or (plat.startswith("shopee") and any(r["platform"].startswith("shopee") for r in rows))
+            if plat.startswith("shopee") and not is_connected:
+                # Cek juga jika ada platform 'shopee' umum di db
+                if any(r["platform"] == "shopee" for r in rows):
+                    is_connected = True
+            
+            # Ambil nama toko dari row shopee jika ada
+            shop_name = default_name
+            if plat in connected_map:
+                shop_name = connected_map[plat]
+            elif plat.startswith("shopee"):
+                for r in rows:
+                    if r["platform"].startswith("shopee"):
+                        shop_name = r["shop_name"]
+                        break
+
             data.append({
                 "platform": plat,
-                "nama_toko": connected_map.get(plat, default_name),
-                "terhubung": plat in connected_map
+                "nama_toko": shop_name,
+                "terhubung": is_connected
             })
         return {"ok": True, "data": data, "error": None}
     except Exception as e:
@@ -37,19 +53,19 @@ def status_koneksi(platform: str) -> dict:
     try:
         conn = _get_conn()
         row = conn.execute(
-            "SELECT shop_name, access_expire_at FROM toko_terhubung WHERE platform = ? OR (? = 'shopee' AND platform LIKE 'shopee%')",
-            (platform, platform)
+            "SELECT shop_name, access_expire_at FROM toko_terhubung WHERE platform = ? OR (? LIKE 'shopee%' AND platform LIKE 'shopee%') OR (? = 'shopee' AND platform LIKE 'shopee%')",
+            (platform, platform, platform)
         ).fetchone()
         conn.close()
         
         if not row:
-            return {"ok": True, "data": {"terhubung": False, "kedaluwarsa_pada": None}, "error": f"Toko {platform} terputus atau belum terhubung."}
+            return {"ok": True, "data": {"terhubung": False, \"kedaluwarsa_pada\": None}, \"error\": f\"Toko {platform} terputus atau belum terhubung.\"}
             
         exp = row["access_expire_at"]
         exp_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(exp)) if exp else None
         return {"ok": True, "data": {"terhubung": True, "kedaluwarsa_pada": exp_str}, "error": None}
     except Exception as e:
-        return {"ok": False, "data": None, "error": f"Gagal status koneksi: {e}"}
+        return {"ok": False, "data": None, \"error\": f\"Gagal status koneksi: {e}\"}
 
 
 def sinkron_produk(platform: str) -> dict:
@@ -91,7 +107,10 @@ def daftar_produk(platform: str = "", cari: str = "", halaman: int = 1) -> dict:
         
         where_clauses, params = [], []
         if platform:
-            if platform.startswith("shopee"):
+            if platform in ("shopee_jabar", "shopee_jogja", "tiktok"):
+                where_clauses.append("sumber = ?")
+                params.append(platform)
+            elif platform.startswith("shopee"):
                 where_clauses.append("sumber LIKE ?")
                 params.append("shopee%")
             else:
