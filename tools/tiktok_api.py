@@ -1,29 +1,57 @@
 """
-tools/tiktok_api.py (Gabungan & Diperbaiki)
+tools/tiktok_api.py (Mandiri - Tanpa oauth_helper)
 """
 import os
 import json
 import time
+import hmac
+import hashlib
 import sqlite3
 import requests
 from crewai.tools import tool
-
 from db_setup import DB_PATH
-from oauth_helper import OPEN_API, buat_sign, ambil_kredensial
 
 PRODUK_VERSI = "202502"
 PATH_CARI_PRODUK = f"/product/{PRODUK_VERSI}/products/search"
+OPEN_API = "https://open-api.tiktokglobalshop.com"
+
+def _get_kredensial():
+    """Ambil token langsung dari database."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT access_token, shop_cipher FROM toko_terhubung WHERE platform = 'tiktok'")
+    row = cursor.fetchone()
+    conn.close()
+    if row:
+        return {"access_token": row[0], "shop_cipher": row[1]}
+    return None
+
+def _buat_sign(path: str, params: dict, body_str: str, app_secret: str) -> str:
+    """Membuat signature HMAC-SHA256 untuk TikTok API."""
+    sorted_keys = sorted(params.keys())
+    base_string = app_secret + path
+    for key in sorted_keys:
+        if key not in ["sign", "access_token"]:
+            base_string += key + str(params[key])
+    base_string += body_str
+    return hmac.new(app_secret.encode('utf-8'), base_string.encode('utf-8'), hashlib.sha256).hexdigest()
 
 def _post(path: str, query: dict, body: dict) -> dict:
-    k = ambil_kredensial("tiktok")
+    k = _get_kredensial()
+    if not k:
+        raise RuntimeError("Toko TikTok belum terhubung.")
+        
+    app_key = os.getenv("TIKTOK_APP_KEY")
+    app_secret = os.getenv("TIKTOK_APP_SECRET")
+    
     params = {
-        "app_key": os.getenv("TIKTOK_APP_KEY"),
+        "app_key": app_key,
         "timestamp": int(time.time()),
         "shop_cipher": k["shop_cipher"],
         **query,
     }
     body_str = json.dumps(body, separators=(",", ":"))
-    params["sign"] = buat_sign(path, params, body_str)
+    params["sign"] = _buat_sign(path, params, body_str, app_secret)
 
     r = requests.post(
         OPEN_API + path, params=params, data=body_str, timeout=30,
@@ -31,7 +59,7 @@ def _post(path: str, query: dict, body: dict) -> dict:
     )
     data = r.json()
     if data.get("code") != 0:
-        raise RuntimeError(f"TikTok API {path} -> code {data.get('code')}: {data.get('message')}")
+        raise RuntimeError(f"TikTok API -> code {data.get('code')}: {data.get('message')}")
     return data.get("data") or {}
 
 def ambil_semua_produk() -> list:
@@ -48,7 +76,7 @@ def ambil_semua_produk() -> list:
     return hasil
 
 def sinkron_produk(hapus_dummy: bool = True) -> tuple[bool, str]:
-    """Tarik produk dari TikTok -> upsert ke tabel produk. Return (bool, pesan)."""
+    """Tarik produk dari TikTok -> upsert ke tabel produk."""
     try:
         produk = ambil_semua_produk()
         now = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -66,6 +94,7 @@ def sinkron_produk(hapus_dummy: bool = True) -> tuple[bool, str]:
                         continue
                     harga = float((s.get("price") or {}).get("sale_price") or 0)
                     stok = sum(int(i.get("quantity", 0)) for i in (s.get("inventory") or []))
+                    
                     conn.execute("""
                         INSERT INTO produk
                             (sku, nama_produk, kategori, harga_jual, harga_modal, stok,
