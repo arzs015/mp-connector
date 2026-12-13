@@ -74,3 +74,17 @@ class TestServices(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+    def test_usulkan_ubah_stok(self):
+        res = services.usulkan_ubah_stok("SKU-TEST-1", 25, ["tiktok", "shopee_jabar", "invalid_plat"])
+        self.assertTrue(res["ok"])
+        data = res["data"]
+        self.assertEqual(len(data["usulan"]), 1)
+        self.assertEqual(data["usulan"][0]["platform"], "tiktok")
+        self.assertEqual(data["usulan"][0]["stok_baru"], 25)
+        self.assertEqual(len(data["dilewati"]), 2)
+
+    def test_usulkan_ubah_stok_invalid(self):
+        res = services.usulkan_ubah_stok("SKU-TEST-1", -5, ["tiktok"])
+        self.assertFalse(res["ok"])
+        self.assertIsNotNone(res["error"])

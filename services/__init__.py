@@ -128,3 +128,83 @@ def daftar_produk(platform: str = "", cari: str = "", halaman: int = 1) -> dict:
         return {"ok": True, "data": {"item": items, "total": total}, "error": None}
     except Exception as e:
         return {"ok": False, "data": None, "error": f"Gagal daftar produk: {e}"}
+
+def usulkan_ubah_stok(sku: str, stok_baru: int, platforms: list) -> dict:
+    """
+    Membuat usulan ubah stok untuk SKU tertentu pada satu atau lebih platform.
+    Sesuai docs/API.md:
+    - platforms berisi satu atau lebih dari shopee_jabar, shopee_jogja, tiktok.
+    - Satu usulan dibuat per platform. Platform yang tidak punya SKU itu masuk ke dilewati dengan alasannya.
+    - stok_baru harus bilangan bulat >= 0.
+    Hasil: {usulan: [{platform, tindakan_id, stok_lama, stok_baru}], dilewati: [{platform, alasan}]}
+    """
+    try:
+        if not isinstance(stok_baru, int) or stok_baru < 0:
+            return {"ok": False, "data": None, "error": "Stok baru harus berupa bilangan bulat >= 0."}
+        
+        if not platforms or not isinstance(platforms, list):
+            return {"ok": False, "data": None, "error": "Daftar platform (platforms) tidak boleh kosong."}
+
+        conn = _get_conn()
+        
+        # Cek produk di database berdasarkan SKU
+        rows = conn.execute("SELECT sku, sumber, stok FROM produk WHERE sku = ?", (sku,)).fetchall()
+        conn.close()
+        
+        # Mapping sumber db ke platform
+        # Di db: sumber 'tiktok' atau 'shopee' (untuk shopee_jabar & shopee_jogja)
+        existing_platforms = {}
+        for r in rows:
+            src = r["sumber"]
+            stk = r["stok"]
+            if src == "tiktok":
+                existing_platforms["tiktok"] = stk
+            elif src == "shopee":
+                existing_platforms["shopee_jabar"] = stk
+                existing_platforms["shopee_jogja"] = stk
+
+        usulan_list = []
+        dilewati_list = []
+
+        conn = _get_conn()
+        for plat in platforms:
+            if plat not in ("shopee_jabar", "shopee_jogja", "tiktok"):
+                dilewati_list.append({"platform": plat, "alasan": f"Platform '{plat}' tidak didukung."})
+                continue
+
+            if plat not in existing_platforms:
+                dilewati_list.append({"platform": plat, "alasan": f"SKU '{sku}' tidak ditemukan di platform {plat}."})
+                continue
+
+            stok_lama = existing_platforms[plat]
+            
+            # Simpan usulan ke riwayat_tindakan dengan status 'menunggu'
+            cursor = conn.cursor()
+            cursor.execute(
+                """INSERT INTO riwayat_tindakan (sku, jenis, nilai_lama, nilai_baru)
+                   VALUES (?, ?, ?, ?)""",
+                (sku, f"ubah_stok_{plat}", str(stok_lama), str(stok_baru))
+            )
+            tindakan_id = cursor.lastrowid
+            conn.commit()
+
+            usulan_list.append({
+                "platform": plat,
+                "tindakan_id": tindakan_id,
+                "stok_lama": stok_lama,
+                "stok_baru": stok_baru
+            })
+
+        conn.close()
+
+        return {
+            "ok": True,
+            "data": {
+                "usulan": usulan_list,
+                "dilewati": dilewati_list
+            },
+            "error": None
+        }
+    except Exception as e:
+        return {"ok": False, "data": None, "error": f"Gagal usulkan ubah stok: {e}"}
+
