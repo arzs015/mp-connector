@@ -1,11 +1,13 @@
 """
-app.py (Fase 12 - Final: Multi-Toko UI, OAuth, Sinkronisasi Shopee/TikTok)
+app.py (Fase 13 - Auto-Refresh OAuth, Status Sinkron, Sinkron TikTok & Shopee)
 """
 import os
 import re
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import sqlite3
+from datetime import datetime
 
 # Jembatan Secrets Streamlit Cloud
 try:
@@ -18,13 +20,31 @@ from db_setup import init_db, DB_PATH
 from oauth_helper import proses_oauth_tiktok, ambil_toko_terhubung, hapus_toko_terhubung
 from shopee_oauth import get_shopee_auth_url, proses_oauth_shopee
 from tools.shopee_api import sinkron_produk_shopee
+from tools.tiktok_api import sinkron_produk # Pastikan fungsi ini ada di tools/tiktok_api.py
 from crew_runner import run_diagnosis, run_usulan, run_rencana, run_eksekusi
 
 init_db()
 st.set_page_config(page_title="MP-Connector", page_icon="🛒", layout="wide", initial_sidebar_state="expanded")
 
 # ==========================================
-# 1. HANDLER OAUTH (Otomatis menangkap URL redirect)
+# FUNGSI BANTU: CEK WAKTU SINKRON TERAKHIR
+# ==========================================
+def get_last_sync(platform: str) -> str:
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        # Asumsi kolom 'diperbarui' ada di tabel produk
+        cursor.execute("SELECT MAX(diperbarui) FROM produk WHERE sumber = ?", (platform,))
+        row = cursor.fetchone()
+        conn.close()
+        if row and row[0]:
+            return str(row[0])[:16] # Ambil YYYY-MM-DD HH:MM
+        return "Belum pernah"
+    except:
+        return "Belum pernah"
+
+# ==========================================
+# 1. HANDLER OAUTH (Dengan Auto-Close Tab)
 # ==========================================
 query_params = st.query_params
 if "code" in query_params:
@@ -38,9 +58,24 @@ if "code" in query_params:
             sukses, pesan = proses_oauth_tiktok(auth_code)
             
     st.query_params.clear()
+    
     if sukses:
         st.success(pesan)
-        st.rerun()
+        # JAVASCRIPT SAKTI: Refresh tab induk dan tutup tab ini
+        components.html(
+            """
+            <script>
+                if (window.opener) {
+                    window.opener.location.reload();
+                    window.close();
+                } else {
+                    window.location.href = "/"; // Fallback jika tidak ada opener
+                }
+            </script>
+            """,
+            height=0,
+        )
+        st.stop() # Hentikan eksekusi lebih lanjut di tab ini
     else:
         st.error(pesan)
 
@@ -72,6 +107,19 @@ with tab_pengaturan:
         st.markdown("### 🎵 TikTok Shop")
         if toko_tiktok:
             st.success(f"✅ Terhubung: **{toko_tiktok[0]}**")
+            st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('tiktok')}**")
+            
+            if st.button("🔄 Sinkron Produk dari TikTok", key="sync_tt", use_container_width=True):
+                with st.spinner("Menarik data dari TikTok..."):
+                    try:
+                        ok, msg = sinkron_produk()
+                        if ok: 
+                            st.success(msg)
+                            st.rerun()
+                        else: st.error(msg)
+                    except Exception as e:
+                        st.error(f"Gagal memanggil fungsi sinkron TikTok: {e}")
+                        
             if st.button("Putuskan Koneksi TikTok", key="putus_tt", use_container_width=True):
                 hapus_toko_terhubung("tiktok")
                 st.session_state.clear()
@@ -87,13 +135,13 @@ with tab_pengaturan:
         st.markdown("### 🛍️ Shopee")
         if toko_shopee:
             st.success(f"✅ Terhubung: **{toko_shopee[0]}**")
+            st.info(f"⏱️ Sinkron terakhir: **{get_last_sync('shopee')}**")
             
             if st.button("🔄 Sinkron Produk dari Shopee", key="sync_sp", use_container_width=True):
                 with st.spinner("Menarik data dari Shopee..."):
                     ok, msg = sinkron_produk_shopee()
                     if ok: 
                         st.success(msg)
-                        st.session_state.clear() # Reset UI state agar bersih
                         st.rerun()
                     else: st.error(msg)
             
@@ -140,7 +188,6 @@ with tab_dashboard:
     if not toko_tiktok and not toko_shopee:
         st.info("👈 Silakan buka tab **'🔗 Hubungkan Toko'** terlebih dahulu untuk menyambungkan akun toko Anda.")
     else:
-        # Pilih Toko Aktif
         pilihan_toko = []
         if toko_tiktok: pilihan_toko.append(("TikTok", toko_tiktok))
         if toko_shopee: pilihan_toko.append(("Shopee", toko_shopee))
@@ -148,7 +195,6 @@ with tab_dashboard:
         with st.sidebar:
             st.header("Pengaturan Aktif")
             
-            # Fungsi untuk membersihkan laporan lama saat ganti toko
             def reset_state_on_change():
                 st.session_state.stage = "idle"
                 st.session_state.diagnosis = ""
@@ -204,18 +250,15 @@ with tab_dashboard:
 
         st.divider()
 
-        # --- STATE ALUR AGEN ---
         if "stage" not in st.session_state: st.session_state.stage = "idle"
         if "diagnosis" not in st.session_state: st.session_state.diagnosis = ""
         if "usulan" not in st.session_state: st.session_state.usulan = ""
         if "payload_rencana" not in st.session_state: st.session_state.payload_rencana = ""
         if "hasil_eksekusi" not in st.session_state: st.session_state.hasil_eksekusi = ""
 
-        # --- ALUR KERJA (Tahapan) ---
         if st.session_state.stage == "idle":
             if st.button("▶️ Mulai Analisis Toko", type="primary", use_container_width=True):
                 with st.spinner(f"Menganalisis data {platform_aktif}..."):
-                    # Kirim nama platform ke AI
                     ok, hasil = run_diagnosis(platform=platform_aktif) 
                 if ok: 
                     st.session_state.diagnosis = hasil

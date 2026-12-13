@@ -16,7 +16,6 @@ def _generate_sign(path: str, partner_id: str, partner_key: str, access_token: s
     return timestamp, sign
 
 def sinkron_produk_shopee() -> tuple[bool, str]:
-    """Tarik daftar produk dari API Shopee dan simpan ke database SQLite."""
     partner_id = os.getenv("SHOPEE_PARTNER_ID")
     partner_key = os.getenv("SHOPEE_PARTNER_KEY")
     
@@ -29,12 +28,14 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
         conn.close()
         return False, "Toko Shopee belum terhubung. Silakan login dulu."
     
-    access_token, shop_id = row
+    access_token = row[0]
+    # Pastikan shop_id dibaca sebagai integer murni
+    shop_id = int(row[1]) if str(row[1]).isdigit() else row[1]
     
     try:
         # LANGKAH 1: Ambil Daftar ID Produk
         path1 = "/api/v2/product/get_item_list"
-        timestamp1, sign1 = _generate_sign(path1, partner_id, partner_key, access_token, shop_id)
+        timestamp1, sign1 = _generate_sign(path1, partner_id, partner_key, access_token, str(shop_id))
         url1 = f"https://partner.shopeemobile.com{path1}?partner_id={partner_id}&timestamp={timestamp1}&access_token={access_token}&shop_id={shop_id}&sign={sign1}&offset=0&page_size=50&item_status=NORMAL"
         
         res1 = requests.get(url1, timeout=15)
@@ -54,7 +55,7 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
 
         # LANGKAH 2: Ambil Detail Produk (Nama, Harga, Stok) berdasarkan ID
         path2 = "/api/v2/product/get_item_base_info"
-        timestamp2, sign2 = _generate_sign(path2, partner_id, partner_key, access_token, shop_id)
+        timestamp2, sign2 = _generate_sign(path2, partner_id, partner_key, access_token, str(shop_id))
         url2 = f"https://partner.shopeemobile.com{path2}?partner_id={partner_id}&timestamp={timestamp2}&access_token={access_token}&shop_id={shop_id}&sign={sign2}&item_id_list={item_ids_str}"
 
         res2 = requests.get(url2, timeout=15)
@@ -66,7 +67,7 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
 
         items_detail = data2["response"].get("item_list", [])
 
-        # Hapus data lama (TikTok/Dummy) sebelum memasukkan data Shopee
+        # Hapus data lama sebelum memasukkan data Shopee
         cursor.execute("DELETE FROM produk")
         conn.commit()
         
@@ -97,7 +98,7 @@ def sinkron_produk_shopee() -> tuple[bool, str]:
             
         conn.commit()
         conn.close()
-        return True, f"Berhasil menyinkronkan {count} produk lengkap (Nama, Harga, Stok) dari Shopee."
+        return True, f"Berhasil menyinkronkan {count} produk lengkap dari Shopee."
         
     except Exception as e:
         conn.close()
