@@ -72,6 +72,22 @@ class TestServices(unittest.TestCase):
         self.assertEqual(res_shopee["data"]["item"][0]["sku"], "SKU-TEST-3")
 
 if __name__ == "__main__":
+    def test_tiktok_sign(self):
+        from tools.tiktok_api import _buat_sign
+        path = "/product/202502/products/search"
+        params = {
+            "app_key": "test_app_key",
+            "timestamp": 1700000000,
+            "shop_cipher": "test_cipher",
+            "page_size": 10
+        }
+        body_str = '{"status":"ALL"}'
+        app_secret = "test_secret_123"
+        
+        sign = _buat_sign(path, params, body_str, app_secret)
+        self.assertIsInstance(sign, str)
+        self.assertEqual(len(sign), 64) # SHA256 hex length
+
     unittest.main()
 
 

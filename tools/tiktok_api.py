@@ -28,6 +28,8 @@ def _get_kredensial():
 
 def _buat_sign(path: str, params: dict, body_str: str, app_secret: str) -> str:
     """Membuat signature HMAC-SHA256 untuk TikTok API."""
+    if app_secret:
+        app_secret = app_secret.strip()
     sorted_keys = sorted(params.keys())
     base_string = app_secret + path
     for key in sorted_keys:
@@ -35,6 +37,7 @@ def _buat_sign(path: str, params: dict, body_str: str, app_secret: str) -> str:
             base_string += key + str(params[key])
     base_string += body_str
     return hmac.new(app_secret.encode('utf-8'), base_string.encode('utf-8'), hashlib.sha256).hexdigest()
+
 
 def _post(path: str, query: dict, body: dict) -> dict:
     k = _get_kredensial()
