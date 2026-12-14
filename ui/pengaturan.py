@@ -45,7 +45,18 @@ def render():
                 st.rerun()
         else:
             service_id = os.getenv("TIKTOK_SERVICE_ID", "ISI_SERVICE_ID")
-            redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"
+            # Deteksi otomatis apakah berjalan di localhost atau production
+            try:
+                base_url = st.get_option("server.baseUrlPath") or "http://localhost:8501"
+            except Exception:
+                base_url = "http://localhost:8501"
+            
+            # Jika berjalan di localhost, gunakan localhost URL untuk redirect_uri
+            if "localhost" in base_url or "127.0.0.1" in base_url:
+                redirect_uri = "http://localhost:8501"
+            else:
+                redirect_uri = "https://mp-connector-cbzhayemrzmoevwu3egz5v.streamlit.app"
+                
             auth_url_tiktok = f"https://services.tiktokshop.com/open/authorize?service_id={service_id}&redirect_uri={redirect_uri}"
             st.markdown(f'<a href="{auth_url_tiktok}" target="_blank"><button style="background-color:#ff0050; color:white; padding:10px 20px; border:none; border-radius:5px; width:100%;">Hubungkan TikTok</button></a>', unsafe_allow_html=True)
 

@@ -38,23 +38,49 @@ def render():
         cari_keyword = st.text_input("Cari Produk / SKU:", placeholder="Ketik nama atau SKU...")
 
     all_items = []
-    total_count = 0
-
     target_platforms = selected_platforms if selected_platforms else [t["platform"] for t in toko_list]
     for plat in target_platforms:
-        res_prod = daftar_produk(platform=plat, cari=cari_keyword)
-        if res_prod["ok"]:
-            d = res_prod["data"]
-            for item in d["item"]:
-                item["toko"] = plat
-                all_items.append(item)
-            total_count += d["total"]
+        halaman = 1
+        while True:
+            res_prod = daftar_produk(platform=plat, cari=cari_keyword, halaman=halaman)
+            if res_prod["ok"]:
+                d = res_prod["data"]
+                items = d["item"]
+                if not items:
+                    break
+                for item in items:
+                    item["toko"] = plat
+                    all_items.append(item)
+                if len(items) < 20 or len(all_items) >= d["total"]:
+                    break
+                halaman += 1
+            else:
+                break
 
-    st.markdown(f"Ditemukan total **{len(all_items)}** produk dari toko yang dipilih.")
+    # Tab Manajemen Produk (Semua, Aktif, Diarsipkan / Tidak Aktif)
+    tab_semua, tab_aktif, tab_arsip = st.tabs(["📦 Semua Produk", "✅ Produk Aktif", "🗄️ Produk Diarsipkan / Tidak Aktif"])
 
-    if all_items:
-        df = pd.DataFrame(all_items)
-        st.dataframe(df, width="stretch", hide_index=True)
-    else:
-        st.info("Tidak ada produk yang ditemukan untuk filter tersebut.")
+    def tampilkan_tabel(items):
+        if items:
+            df = pd.DataFrame(items)
+            st.dataframe(df, width="stretch", hide_index=True)
+            st.caption(f"Menampilkan {len(items)} produk.")
+        else:
+            st.info("Tidak ada produk dalam kategori ini.")
+
+    produk_aktif = [i for i in all_items if i.get("stok", 0) > 0 or i.get("status") == "Aktif"]
+    produk_arsip = [i for i in all_items if i not in produk_aktif]
+
+    with tab_semua:
+        st.markdown(f"### Semua Produk (Total: {len(all_items)})")
+        tampilkan_tabel(all_items)
+
+    with tab_aktif:
+        st.markdown(f"### Produk Aktif (Total: {len(produk_aktif)})")
+        tampilkan_tabel(produk_aktif)
+
+    with tab_arsip:
+        st.markdown(f"### Produk Diarsipkan / Tidak Aktif (Total: {len(produk_arsip)})")
+        tampilkan_tabel(produk_arsip)
+
 

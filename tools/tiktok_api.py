@@ -15,16 +15,67 @@ PRODUK_VERSI = "202502"
 PATH_CARI_PRODUK = f"/product/{PRODUK_VERSI}/products/search"
 OPEN_API = "https://open-api.tiktokglobalshop.com"
 
+import threading
+
+_tiktok_refresh_lock = threading.Lock()
+
 def _get_kredensial():
-    """Ambil token langsung dari database."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT access_token, shop_cipher FROM toko_terhubung WHERE platform = 'tiktok'")
-    row = cursor.fetchone()
-    conn.close()
-    if row:
-        return {"access_token": row[0], "shop_cipher": row[1]}
-    return None
+    """Ambil kredensial lengkap dari database, dan segarkan otomatis jika hampir kedaluwarsa dengan thread lock."""
+    with _tiktok_refresh_lock:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM toko_terhubung WHERE platform = 'tiktok'").fetchone()
+        conn.close()
+        
+        if not row:
+            return None
+            
+        k = dict(row)
+        access_expire_at = k.get("access_expire_at") or 0
+        now = int(time.time())
+        
+        # Jika token akan kedaluwarsa dalam 5 menit (300 detik)
+        if access_expire_at and k.get("refresh_token") and access_expire_at - now < 300:
+            app_key = os.getenv("TIKTOK_APP_KEY")
+            app_secret = os.getenv("TIKTOK_APP_SECRET")
+            if app_secret:
+                app_secret = app_secret.strip()
+                
+            token_url = "https://auth.tiktok-shops.com/api/v2/token/refresh"
+            params = {
+                "app_key": app_key,
+                "app_secret": app_secret,
+                "refresh_token": k["refresh_token"],
+                "grant_type": "refresh_token"
+            }
+            try:
+                res = requests.get(token_url, params=params, timeout=30)
+                r = res.json()
+                if r.get("code") == 0:
+                    d = r.get("data", {})
+                    new_access = d.get("access_token")
+                    new_refresh = d.get("refresh_token", k["refresh_token"])
+                    access_exp = int(time.time()) + int(d.get("access_token_expire_in", 86400))
+                    refresh_exp = int(time.time()) + int(d.get("refresh_token_expire_in", 2592000))
+                    
+                    conn = sqlite3.connect(DB_PATH)
+                    conn.execute("""
+                        UPDATE toko_terhubung
+                        SET access_token = ?, refresh_token = ?, access_expire_at = ?, refresh_expire_at = ?, updated_at = datetime('now')
+                        WHERE platform = 'tiktok'
+                    """, (new_access, new_refresh, access_exp, refresh_exp))
+                    conn.commit()
+                    conn.close()
+                    
+                    k["access_token"] = new_access
+                    k["refresh_token"] = new_refresh
+                    k["access_expire_at"] = access_exp
+                    k["refresh_expire_at"] = refresh_exp
+            except Exception:
+                pass
+                
+        return k
+
 
 def _buat_sign(path: str, params: dict, body_str: str, app_secret: str) -> str:
     """Membuat signature HMAC-SHA256 untuk TikTok API."""
