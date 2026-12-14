@@ -38,6 +38,77 @@ def _buat_sign(path: str, params: dict, body_str: str, app_secret: str) -> str:
     base_string += body_str
     return hmac.new(app_secret.encode('utf-8'), base_string.encode('utf-8'), hashlib.sha256).hexdigest()
 
+def sinkron_toko_tiktok() -> tuple[bool, str]:
+    """
+    Fungsi baca-saja (read-only / sync) yang memanggil GET /authorization/202309/shops.
+    Mengambil: name, id, cipher, code (atau region).
+    Menyimpan ke tabel toko_terhubung (name sebagai nama_toko, cipher sebagai shop_cipher) dengan upsert.
+    Mencetak/melaporkan hanya nama toko dan region.
+    """
+    try:
+        k = _get_kredensial()
+        if not k or not k.get("access_token"):
+            return False, "Token akses TikTok tidak ditemukan."
+            
+        app_key = os.getenv("TIKTOK_APP_KEY")
+        app_secret = os.getenv("TIKTOK_APP_SECRET")
+        if app_secret:
+            app_secret = app_secret.strip()
+            
+        path = "/authorization/202309/shops"
+        timestamp = int(time.time())
+        params = {
+            "app_key": app_key,
+            "timestamp": timestamp,
+        }
+        params["sign"] = _buat_sign(path, params, "", app_secret)
+        
+        headers = {
+            "x-tts-access-token": k["access_token"],
+            "Content-Type": "application/json"
+        }
+        
+        r = requests.get(OPEN_API + path, params=params, headers=headers, timeout=30)
+        data = r.json()
+        
+        if data.get("code") != 0:
+            return False, f"TikTok API shops error -> code {data.get('code')}: {data.get('message')}"
+            
+        shops_list = (data.get("data") or {}).get("shops", [])
+        if not shops_list:
+            return False, "Tidak ada toko yang terotorisasi di akun TikTok ini."
+            
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        
+        laporan = []
+        for shop in shops_list:
+            shop_name = shop.get("name") or shop.get("shop_name") or "Toko TikTok"
+            shop_id = shop.get("id") or shop.get("shop_id")
+            shop_cipher = shop.get("cipher")
+            region = shop.get("region") or shop.get("country") or "ID"
+            
+            # Upsert ke toko_terhubung
+            cursor.execute("""
+                INSERT INTO toko_terhubung
+                    (platform, shop_name, shop_id, shop_cipher, updated_at)
+                VALUES ('tiktok', ?, ?, ?, datetime('now'))
+                ON CONFLICT(platform) DO UPDATE SET
+                    shop_name=excluded.shop_name,
+                    shop_id=excluded.shop_id,
+                    shop_cipher=excluded.shop_cipher,
+                    updated_at=excluded.updated_at
+            """, (shop_name, str(shop_id) if shop_id else None, shop_cipher))
+            
+            laporan.append(f"Toko: {shop_name} | Region: {region}")
+            
+        conn.commit()
+        conn.close()
+        
+        return True, " | ".join(laporan)
+    except Exception as e:
+        return False, f"Gagal sinkron toko TikTok: {e}"
+
 
 def _post(path: str, query: dict, body: dict) -> dict:
     k = _get_kredensial()
